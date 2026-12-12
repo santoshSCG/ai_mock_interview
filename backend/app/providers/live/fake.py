@@ -63,6 +63,7 @@ class FakeLiveSession:
         self._pending_question: str | None = None
         self._question_texts = list(question_texts or [])
         self.received_text: list[str] = []
+        self.context: list[str] = []
         self.tool_results: list[tuple[str, dict[str, Any], bool]] = []
 
     async def send_audio(self, pcm: bytes) -> None:
@@ -80,6 +81,9 @@ class FakeLiveSession:
             self._close()
         elif not self._closing:
             self._next_question()
+
+    async def send_context(self, text: str) -> None:
+        self.context.append(text)
 
     async def send_tool_result(
         self, call: ToolCall, result: dict[str, Any], *, respond: bool = False

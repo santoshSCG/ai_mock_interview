@@ -7,6 +7,7 @@ from app.providers.live.base import LiveVoiceProvider
 from app.providers.llm.base import LLMProvider
 from app.providers.stt.base import SpeechToText
 from app.services.cv_parser import CvParser
+from app.services.director import Director
 from app.services.evaluator import Evaluator
 from app.services.interviews import InterviewService
 from app.services.live_interview import LiveInterviewRunner
@@ -72,12 +73,17 @@ def build_limits(settings: Settings) -> Limits:
 
 
 def build_live_runner(
-    settings: Settings, service: InterviewService, provider: LiveVoiceProvider | None = None
+    settings: Settings,
+    service: InterviewService,
+    provider: LiveVoiceProvider | None = None,
+    llm: LLMProvider | None = None,
 ) -> LiveInterviewRunner | None:
     provider = provider or build_live(settings)
     if provider is None:
         return None
-    return LiveInterviewRunner(service, provider, LivePolicy(build_limits(settings)))
+    limits = build_limits(settings)
+    director = Director(llm or build_llm(settings), limits) if settings.live_director else None
+    return LiveInterviewRunner(service, provider, LivePolicy(limits), director)
 
 
 def build_service(

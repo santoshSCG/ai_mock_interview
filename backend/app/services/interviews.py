@@ -216,7 +216,7 @@ class InterviewService:
     # live (voice) mode, driven by LiveInterviewRunner
 
     def begin_live(
-        self, session_id: str, *, model: str, prompt_version: str
+        self, session_id: str, *, model: str, prompt_versions: dict[str, str]
     ) -> tuple[InterviewSession, bool]:
         """Claim the session for one live connection. Returns (session, resumed)."""
         self._wait("plan", session_id)
@@ -241,9 +241,7 @@ class InterviewService:
                 session.started_at = utcnow()
                 session.stage = Stage.INTRO
                 session.model = model
-                session.prompt_versions.update(
-                    {PLAN_PROMPT[0]: PLAN_PROMPT[1], "live_interviewer": prompt_version}
-                )
+                session.prompt_versions.update({PLAN_PROMPT[0]: PLAN_PROMPT[1], **prompt_versions})
             return session, False
         except BaseException:
             self.release_live(session_id)

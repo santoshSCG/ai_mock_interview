@@ -4,7 +4,7 @@
 
 A web app where a candidate uploads their CV and takes a mock interview with an AI interviewer. The long-term goal is a realistic, human-like avatar on screen that speaks with lip sync and runs role-specific interviews (first target: ML Engineer).
 
-**Current scope (Phase 2): the Phase 1 screening interview as a live voice conversation on the Gemini Live API, with a simple avatar (no lip sync) and low latency.** The Phase 1 text interview stays as a fallback mode. Do not build lip sync, role-specific technical rounds, coding exercises or system design rounds yet. Keep the architecture ready for them. See `docs/adr/0001-mvp-voice-input-rest-gemini.md` and `docs/adr/0002-live-voice-interviewer-gemini-live.md`.
+**Current scope (Phase 2): the Phase 1 screening interview as a live voice conversation on the Gemini Live API, with a simple avatar (no lip sync) and low latency.** The Phase 1 text interview stays as a fallback mode. Do not build lip sync, role-specific technical rounds, coding exercises or system design rounds yet. Keep the architecture ready for them. See `docs/adr/0001-mvp-voice-input-rest-gemini.md`, `docs/adr/0002-live-voice-interviewer-gemini-live.md` and `docs/adr/0003-director-agent-for-live-interviewer.md`.
 
 ## MVP user journey
 
@@ -51,6 +51,7 @@ Build in layers so the avatar can be added without rewriting the interview logic
    |-- CV parsing service        -> CandidateProfile (JSON)
    |-- Interview orchestrator    -> state machine + LLM interviewer agent (text mode)
    |-- Live interview bridge     -> browser WS <-> Live provider; limits, guard, transcript
+   |-- Director agent            -> thinks for the live voice: notebook + next move (ADR 0003)
    |-- Evaluation service        -> FeedbackReport (JSON)
    |-- Live voice adapter        -> Gemini Live (speech to speech, VAD, transcription)
    |-- STT adapter               -> clip transcription (text mode)
@@ -147,6 +148,7 @@ Dimensions, each scored 1 to 5 with anchors defined in `backend/app/prompts/eval
 - Run the interview as an explicit state machine: `intro -> cv_walkthrough -> probe_claims -> motivation_fit -> logistics -> candidate_questions -> close`.
 - Text mode, each turn: the LLM gets the plan, the current state, the transcript so far, and returns structured output: `{next_utterance, topic, is_followup, advance_state}`.
 - Voice mode: the Live model gets the plan and rules in its system instruction and calls `log_question(stage, topic, is_followup)` for each question. The bridge enforces the same limits in code, tells the model to close at the limit, ends the session if it does not, and runs the protected-characteristics guard on each finished interviewer turn (after speech; see ADR 0002).
+- Voice mode thinking (ADR 0003): a director agent (structured Flash call) keeps a notebook per topic (claimed, evidenced, missing, depth) and decides the next move (`probe_deeper`, `clarify`, `move_on`, `wrap_up`) while the candidate is still answering. The bridge passes it to the Live voice as private context and rewrites moves the limits do not allow. The voice prompt sets persona and hard rules; the director does the judging. `LIVE_DIRECTOR=false` turns it off.
 - Prompts live in `backend/app/prompts/` as versioned files, not inline strings.
 - Evaluation runs after the interview on the full transcript, as a separate LLM call with its own rubric prompt. It starts in the background as soon as the interview completes.
 

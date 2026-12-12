@@ -29,6 +29,8 @@ Voice mode: use Chrome, allow the microphone, and wear headphones so the intervi
 
 Keep `--reload-dir app`. Without it the dev server also watches `.venv`, and in a synced folder (iCloud Drive, Dropbox) the sync client touches those files constantly, so the server restarts and every voice call drops. If a call does drop, the page reconnects by itself (up to five tries) and the interviewer carries on from the stored transcript. For a demo, `uv run fastapi run app/main.py --host 127.0.0.1` runs without reload at all.
 
+Voice mode has a director agent (ADR 0003): a background Flash call that judges each answer while you speak and tells the voice whether to dig deeper or move on. The server logs one `director:` line per decision (move and answer quality, no content). `LIVE_DIRECTOR=false` turns it off.
+
 The interviewer voice is `LIVE_VOICE` (default `Kore`, fairly firm). For a warmer sound try `Sulafat`, `Achird` or `Aoede`.
 
 The candidate's speech is transcribed with an English hint (`LIVE_LANGUAGE=en-GB`). Set it to empty to auto-detect.

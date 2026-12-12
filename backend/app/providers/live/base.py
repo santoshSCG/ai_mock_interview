@@ -76,6 +76,10 @@ class LiveSession(Protocol):
         """Send text as user input; the model responds to it."""
         ...
 
+    async def send_context(self, text: str) -> None:
+        """Add text to the model's context without asking it to respond."""
+        ...
+
     async def send_tool_result(
         self, call: ToolCall, result: dict[str, Any], *, respond: bool = False
     ) -> None:

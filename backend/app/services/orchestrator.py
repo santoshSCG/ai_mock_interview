@@ -66,7 +66,7 @@ class Orchestrator:
             validate=_validate_plan,
             purpose="Interview planning",
         )
-        return plan.topics, _estimate_tokens(plan_system, plan_user)
+        return plan.topics, estimate_tokens(plan_system, plan_user)
 
     def start(self, session: InterviewSession) -> Turn:
         """Begin the interview. Reuses a plan prepared in the background if present."""
@@ -137,7 +137,7 @@ class Orchestrator:
         followups_left = self._limits.max_followups_per_topic - session.current_topic_followups
         system = load_prompt(*INTERVIEWER_PROMPT)
         user = self._turn_context(session, followups_left, hold_stage=hold_stage)
-        session.llm_tokens_estimate += _estimate_tokens(system, user)
+        session.llm_tokens_estimate += estimate_tokens(system, user)
         result = generate_validated(
             self._llm,
             system=system,
@@ -239,7 +239,7 @@ def _next_stage(stage: Stage) -> Stage:
     return STAGE_ORDER[min(index + 1, len(STAGE_ORDER) - 1)]
 
 
-def _estimate_tokens(*texts: str) -> int:
+def estimate_tokens(*texts: str) -> int:
     """Rough token estimate (about 4 characters per token) for the cost guard."""
     return sum(len(t) for t in texts) // 4
 

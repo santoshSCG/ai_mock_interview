@@ -24,6 +24,8 @@ class Settings(BaseSettings):
     # Silence that ends a candidate turn. Longer = fewer cut-offs, slower replies.
     # BCP-47 hint for transcribing the candidate; empty means auto-detect.
     live_language: str = "en-GB"
+    # Director agent beside the live voice (ADR 0003).
+    live_director: bool = True
     live_silence_ms: int = Field(default=700, ge=200, le=3000)
     # Browser origins allowed to open the voice WebSocket (the frontend's URL).
     allowed_origins: list[str] = ["http://localhost:3000", "http://127.0.0.1:3000"]

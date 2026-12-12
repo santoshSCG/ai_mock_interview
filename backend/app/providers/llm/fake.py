@@ -10,6 +10,7 @@ from typing import Any, TypeVar
 
 from pydantic import BaseModel
 
+from app.models.director import DirectorDecision, TopicNote
 from app.models.interview import InterviewPlan, PlannedTopic, Stage
 from app.models.profile import CandidateProfile, Project, Role
 from app.models.report import EvaluationDraft
@@ -27,6 +28,7 @@ class FakeLLM:
             InterviewPlan: _fake_plan,
             InterviewerTurn: _fake_turn,
             EvaluationDraft: _fake_evaluation,
+            DirectorDecision: _fake_director,
         }
         if handlers:
             self._handlers.update(handlers)
@@ -146,4 +148,29 @@ def _fake_evaluation(_system: str, user: str) -> EvaluationDraft:
             "gaps_vs_role": ["Limited detail on production ML systems."],
             "cv_suggestions": ["Quantify the impact of each project."],
         }
+    )
+
+
+_DIRECTOR_TRANSCRIPT_RE = re.compile(r"<transcript>\s*(.*?)\s*</transcript>", re.DOTALL)
+
+
+def _fake_director(_system: str, user: str) -> DirectorDecision:
+    """Probe a short latest answer, move on from a long one."""
+    match = _DIRECTOR_TRANSCRIPT_RE.search(user)
+    turns: list[dict[str, Any]] = json.loads(match.group(1)) if match else []
+    answers = [t["text"] for t in turns if t["speaker"] == "candidate"]
+    shallow = not answers or len(answers[-1].split()) < 12
+    return DirectorDecision(
+        answer_quality="shallow" if shallow else "specific",
+        candidate_state="neutral",
+        note=TopicNote(
+            topic="current topic",
+            claimed=["Cut model serving latency by 40%"],
+            evidenced=[] if shallow else ["Explained the approach"],
+            missing=["Their own part"] if shallow else [],
+            depth=2 if shallow else 4,
+        ),
+        next_move="probe_deeper" if shallow else "move_on",
+        focus="What they personally did" if shallow else "Next plan topic",
+        suggested_question="What was your part in that, specifically?",
     )

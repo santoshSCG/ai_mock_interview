@@ -17,7 +17,7 @@ import json
 import logging
 import time
 from collections.abc import AsyncIterator
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import timedelta
 from typing import Any, Literal, Protocol
 
@@ -36,12 +36,15 @@ from app.providers.live.base import (
     ToolSpec,
     TurnComplete,
 )
+from app.services.director import PROMPT as DIRECTOR_PROMPT
+from app.services.director import Director, director_message
 from app.services.errors import ServiceError
 from app.services.guard import protected_terms_in
 from app.services.interviews import InterviewService
 from app.services.live_policy import LivePolicy
 
-PROMPT = ("live_interviewer", "v4")
+PROMPT = ("live_interviewer", "v4")  # voice alone
+DIRECTED_PROMPT = ("live_interviewer", "v5")  # voice with the director agent (ADR 0003)
 HARD_STOP_AFTER_LIMIT = timedelta(minutes=2)
 TIMER_INTERVAL_SECONDS = 2.0
 logger = logging.getLogger(__name__)
@@ -75,6 +78,11 @@ TOOLS = [
         parameters={"type": "object", "properties": {}},
     ),
 ]
+
+# Director throttle while the candidate is still speaking.
+DIRECTOR_MIN_NEW_WORDS = 12
+DIRECTOR_MIN_INTERVAL_SECONDS = 2.5
+MAX_DIRECTOR_TOPICS = 20
 
 KICKOFF = (
     "[control] Start the interview now: greet the candidate briefly and naturally, then ask "
@@ -191,12 +199,24 @@ class _TurnState:
     ended: bool = False
     ended_early: bool = False
     first_audio_pending_since: float | None = None
+    # Director agent (ADR 0003).
+    director_seq: int = 0
+    director_busy: bool = False
+    director_last_run: float = 0.0
+    director_words: int = 0  # candidate words in the answer when the director last ran
+    director_tasks: set[asyncio.Task[None]] = field(default_factory=set)
 
 
 class LiveInterviewRunner:
     def __init__(
-        self, service: InterviewService, provider: LiveVoiceProvider, policy: LivePolicy
+        self,
+        service: InterviewService,
+        provider: LiveVoiceProvider,
+        policy: LivePolicy,
+        director: Director | None = None,
     ) -> None:
+        self._director = director
+        self._prompt = DIRECTED_PROMPT if director else PROMPT
         self._service = service
         self._provider = provider
         self._policy = policy
@@ -205,13 +225,19 @@ class LiveInterviewRunner:
     def model_name(self) -> str:
         return self._provider.model_name
 
+    def _prompt_versions(self) -> dict[str, str]:
+        versions = {self._prompt[0]: self._prompt[1]}
+        if self._director is not None:
+            versions[DIRECTOR_PROMPT[0]] = DIRECTOR_PROMPT[1]
+        return versions
+
     async def run(self, session_id: str, client: ClientChannel) -> None:
         """Run one browser connection. Returns when the interview ends or the browser leaves."""
         session, resumed = await asyncio.to_thread(
             self._service.begin_live,
             session_id,
             model=self._provider.model_name,
-            prompt_version=PROMPT[1],
+            prompt_versions=self._prompt_versions(),
         )
         try:
             await self._run(session, resumed, client)
@@ -220,7 +246,8 @@ class LiveInterviewRunner:
 
     async def _run(self, session: InterviewSession, resumed: bool, client: ClientChannel) -> None:
         setup = LiveSetup(
-            system_instruction=f"{load_prompt(*PROMPT)}\n\n{live_context(session, self._policy)}",
+            system_instruction=f"{load_prompt(*self._prompt)}\n\n"
+            f"{live_context(session, self._policy)}",
             tools=TOOLS,
         )
         await client.send_event(
@@ -276,6 +303,7 @@ class LiveInterviewRunner:
                     await self._finish_interviewer(session_id, client, state, interrupted=True)
                     await self._store(session_id, client, "candidate", text, state, source="typed")
                     state.spoke_since_candidate = False
+                    self._maybe_direct(session_id, live, state, final=True)
                     state.first_audio_pending_since = time.perf_counter()
                     await live.send_text(f"[candidate typed] {text}")
                     await self._after_candidate(live, state)
@@ -312,6 +340,7 @@ class LiveInterviewRunner:
                     # Reply latency is measured from the last piece of the candidate's speech.
                     state.first_audio_pending_since = time.perf_counter()
                     state.candidate += event.text
+                    self._maybe_direct(session_id, live, state, final=False)
                     await client.send_event(
                         {
                             "type": "transcript",
@@ -377,6 +406,7 @@ class LiveInterviewRunner:
                 if exc is not None:
                     raise exc
         finally:
+            tasks += state.director_tasks
             for task in tasks:
                 task.cancel()
             for task in tasks:
@@ -426,7 +456,82 @@ class LiveInterviewRunner:
             return
         await self._store(session_id, client, "candidate", text, state, source="voice")
         state.spoke_since_candidate = False
+        self._maybe_direct(session_id, live, state, final=True)
         await self._after_candidate(live, state)
+
+    # director agent (ADR 0003)
+
+    def _maybe_direct(
+        self, session_id: str, live: LiveSession, state: _TurnState, *, final: bool
+    ) -> None:
+        """Run the director on the answer so far (throttled) or on the finished answer."""
+        if self._director is None or state.ended:
+            return
+        now = time.perf_counter()
+        answer: str | None = None
+        if final:
+            state.director_words = 0
+        else:
+            words = len(state.candidate.split())
+            if (
+                state.director_busy
+                or words - state.director_words < DIRECTOR_MIN_NEW_WORDS
+                or now - state.director_last_run < DIRECTOR_MIN_INTERVAL_SECONDS
+            ):
+                return
+            state.director_words = words
+            answer = state.candidate.strip()
+        state.director_last_run = now
+        state.director_seq += 1
+        task = asyncio.create_task(
+            self._direct(session_id, live, state, state.director_seq, answer),
+            name="live:director",
+        )
+        state.director_tasks.add(task)
+        task.add_done_callback(state.director_tasks.discard)
+
+    async def _direct(
+        self,
+        session_id: str,
+        live: LiveSession,
+        state: _TurnState,
+        seq: int,
+        answer_in_progress: str | None,
+    ) -> None:
+        director = self._director
+        assert director is not None
+        started = time.perf_counter()
+        state.director_busy = True
+        try:
+            session = await asyncio.to_thread(self._service.get, session_id)
+            decision, tokens = await asyncio.to_thread(director.decide, session, answer_in_progress)
+        except Exception as exc:  # the director must never break the call
+            logger.warning("Director failed: id=%s %s", session_id, type(exc).__name__)
+            return
+        finally:
+            state.director_busy = False
+        stale = seq != state.director_seq
+        logger.info(
+            "director: id=%s ms=%d partial=%s move=%s quality=%s stale=%s",
+            session_id,
+            (time.perf_counter() - started) * 1000,
+            answer_in_progress is not None,
+            decision.next_move,
+            decision.answer_quality,
+            stale,
+        )
+        if stale or state.ended:
+            return
+        await live.send_context(director_message(decision))
+
+        def save(s: InterviewSession) -> None:
+            s.llm_tokens_estimate += tokens
+            key = decision.note.topic.strip()[:120] or "general"
+            if key in s.director_notes or len(s.director_notes) < MAX_DIRECTOR_TOPICS:
+                s.director_notes[key] = decision.note
+
+        with contextlib.suppress(ServiceError):
+            await asyncio.to_thread(self._service.update_live, session_id, save)
 
     async def _after_candidate(self, live: LiveSession, state: _TurnState) -> None:
         if state.close_after_answer and state.close_sent_at is None:

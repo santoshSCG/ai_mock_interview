@@ -4,6 +4,7 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
+from app.models.director import TopicNote
 from app.models.profile import CandidateProfile
 from app.models.report import FeedbackReport
 
@@ -79,6 +80,8 @@ class InterviewSession(BaseModel):
     mode: InterviewMode | None = None
     # Live mode only: times the guard flagged a spoken question and made the model retract it.
     guard_interventions: int = 0
+    # Director agent notebook, keyed by topic (ADR 0003). Deleted with the session.
+    director_notes: dict[str, TopicNote] = Field(default_factory=dict)
 
     model: str | None = None
     prompt_versions: dict[str, str] = Field(default_factory=dict)

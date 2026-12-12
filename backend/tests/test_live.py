@@ -97,6 +97,12 @@ def test_live_api_voice_turns() -> None:
                     await session.send_audio(b"\x00" * 3200)
                     await asyncio.sleep(0.1)
 
+            # Director notes arrive as context mid-session (ADR 0003); the model must
+            # still reply when the candidate stops speaking.
+            await session.send_context(
+                "[director] Your private interview notes. Do not read them out. "
+                "Next: stay on this topic and dig deeper."
+            )
             t0 = time.perf_counter()
             first, said, heard, tools = await turn(session, speak)
             audio_seconds = len(pcm) / 32000

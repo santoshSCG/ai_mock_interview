@@ -158,6 +158,15 @@ class GeminiLiveSession:
             if self._session is not None:
                 await self._session.send_realtime_input(text=text)
 
+    async def send_context(self, text: str) -> None:
+        # turn_complete=False: context only; the model replies when the candidate stops.
+        async with self._send_lock:
+            if self._session is not None:
+                await self._session.send_client_content(
+                    turns=types.Content(role="user", parts=[types.Part(text=text)]),
+                    turn_complete=False,
+                )
+
     async def send_tool_result(
         self, call: ToolCall, result: dict[str, Any], *, respond: bool = False
     ) -> None:

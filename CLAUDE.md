@@ -4,16 +4,17 @@
 
 A web app where a candidate uploads their CV and takes a mock interview with an AI interviewer. The long-term goal is a realistic, human-like avatar on screen that speaks with lip sync and runs role-specific interviews (first target: ML Engineer).
 
-**Current scope (MVP): CV upload + first-level screening interview.** Do not build role-specific technical rounds, coding exercises or system design rounds yet. Keep the architecture ready for them.
+**Current scope (MVP): CV upload + first-level screening interview, candidate answers by voice (push-to-talk), interviewer replies in text.** Do not build role-specific technical rounds, coding exercises or system design rounds yet. Keep the architecture ready for them. See `docs/adr/0001-mvp-voice-input-rest-gemini.md`.
 
 ## MVP user journey
 
-1. User lands on the app and starts a session (no auth in MVP; anonymous session ID).
-2. User uploads a CV (PDF or DOCX, max 5 MB).
+1. User lands on the app. The page states the interviewer is an AI. No login or auth. The backend issues an opaque interview ID on CV upload; it only links the CV, transcript and report and supports deletion. It is not an auth mechanism.
+2. User uploads a CV (PDF or DOCX, max 5 MB) and sees a short summary of the parsed profile.
 3. Backend parses the CV into a structured profile (see `CandidateProfile` below).
-4. User picks the target role (free text plus a dropdown with "ML Engineer" as default) and optionally pastes a job description.
-5. User starts the **screening interview**: 6 to 10 questions, about 15 minutes, conducted by the AI interviewer.
-6. After the interview, the user gets a feedback report: per-question notes, strengths, gaps against the role, CV observations, and an overall screening outcome (Proceed / Borderline / Not yet).
+4. User picks the target role (MVP: "ML Engineer" only; more roles later) and optionally pastes a job description.
+5. User picks the interview type. MVP: only "CV screening first round" is enabled; future types show as "coming soon".
+6. User presses **Start**. The **screening interview** runs: 6 to 10 main questions, about 15 minutes. The interviewer asks in text. The candidate answers by push-to-talk voice (click mic, speak, click stop); the clip is transcribed, shown for editing, then sent. Typing is a fallback.
+7. After the interview, the user gets a feedback report: per-question notes with transcript evidence, strengths, gaps against the role, CV observations, and an overall screening outcome (Proceed / Borderline / Not yet). The report page offers "Delete my data".
 
 ## What a "first-level screening" means here
 
@@ -33,6 +34,8 @@ Rules for the interviewer agent:
 - Stay in role as a professional interviewer. Do not coach during the interview; coaching goes in the feedback report.
 - Never ask about protected characteristics (age, marital status, health, religion, nationality and so on), even if the CV shows them.
 - Hard stop at the question or time limit, then close politely.
+- No right-to-work or visa questions (they edge into nationality).
+- Limits (follow-ups per topic, question cap, time cap) are enforced by the orchestrator in code. The LLM's `advance_state` is a suggestion, not the authority.
 
 ## Architecture
 
@@ -40,20 +43,22 @@ Build in layers so the avatar can be added without rewriting the interview logic
 
 ```
 [Browser UI]
-   |  REST (upload, session, report)  +  WebSocket (interview turns)
+   |  REST only in Phase 1 (upload, session, turns incl. audio clips, report)
+   |  WebSocket added in Phase 2 for streaming audio
 [API backend]
    |-- CV parsing service        -> CandidateProfile (JSON)
    |-- Interview orchestrator    -> state machine + LLM interviewer agent
    |-- Evaluation service        -> FeedbackReport (JSON)
-   |-- Speech adapters (phase 2) -> STT / TTS
+   |-- STT adapter (phase 1)     -> clip transcription (batch, not streaming)
+   |-- TTS adapter (phase 2)     -> interviewer speech
    |-- Avatar adapter (phase 3)  -> lip-synced video stream
 [Storage]  session store, uploaded CVs, transcripts, reports
 ```
 
 ### Phases (build in this order, each one working end to end)
 
-- **Phase 1: text-only interview.** CV upload, parsing, chat-style screening interview, feedback report. This is the MVP and the current focus.
-- **Phase 2: voice.** Add STT for candidate answers and TTS for interviewer questions. Turn-taking, barge-in (candidate interrupts) and silence detection.
+- **Phase 1: screening interview, text out, voice in.** CV upload, parsing, chat-style screening interview, push-to-talk voice answers (batch STT per clip, editable transcript, typed fallback), feedback report. This is the MVP and the current focus.
+- **Phase 2: full voice.** TTS for interviewer questions, streaming STT over WebSocket, turn-taking, barge-in (candidate interrupts) and silence detection.
 - **Phase 3: avatar.** Add a lip-synced talking avatar driven by the interviewer's TTS audio.
 - **Phase 4: role-specific rounds.** ML Engineer technical screen, ML system design, and so on, as pluggable interview "templates".
 
@@ -63,23 +68,22 @@ The LLM, STT, TTS and avatar are all behind interfaces. Business logic never imp
 
 ```python
 class LLMProvider(Protocol): ...        # chat completion + structured output
-class SpeechToText(Protocol): ...       # streaming transcription
+class SpeechToText(Protocol): ...       # clip transcription (Phase 1), streaming (Phase 2)
 class TextToSpeech(Protocol): ...       # streaming audio (+ visemes if available)
 class AvatarRenderer(Protocol): ...     # audio in -> lip-synced video/animation out
 ```
 
-Avatar options to evaluate in Phase 3 (do not pick now; spike two of them):
-- **Managed real-time avatar APIs** (photorealistic, WebRTC/LiveKit streamed): Google Gemini Live Avatar, HeyGen LiveAvatar, Synthesia Interactive Avatar API, Tavus, Anam, D-ID Agents. Prefer ones that let us bring our own LLM and TTS.
-- **In-browser 3D avatar** (cheap, no per-minute cost, less realistic): e.g. TalkingHead (three.js) or an MIT-licensed browser lip-sync SDK with a GLB model, driven by TTS audio or visemes.
-- **Self-hosted** (LiveTalking / wav2lip-style): GPU cost and ops burden, last resort.
-
-Evaluation criteria: end-to-end latency (target under 1.5 s from candidate finishing to avatar speaking), lip-sync quality, cost per interview minute, BYO LLM/TTS support, UK/EU data residency.
+Avatar vendor options and evaluation criteria for Phase 3 are in `docs/phase3-avatar.md`. Do not pick one now.
 
 ## Tech stack (defaults, change only with a reason)
 
-- **Frontend:** Next.js (App Router) + TypeScript + Tailwind. WebSocket client for interview turns.
-- **Backend:** Python 3.12 + FastAPI + Pydantic v2. `uv` for dependencies.
-- **LLM:** Gemini on Vertex AI as the default provider (structured output for parsing and scoring). Keep an Anthropic/OpenAI adapter possible.
+- **Frontend:** Next.js (App Router) + TypeScript + Tailwind. REST client; browser `MediaRecorder` for push-to-talk audio.
+- **Backend:** Python 3.12 + FastAPI (`fastapi[standard]`) + Pydantic v2. `uv` for dependencies.
+- **LLM:** Gemini via the Gemini API with an API key (`GEMINI_API_KEY`) as the default provider (structured output for parsing and scoring). Vertex AI and Anthropic/OpenAI adapters stay possible behind `LLMProvider`.
+- **STT (Phase 1):** Gemini API audio transcription behind `SpeechToText`. Raw audio is not stored.
+- All LLM outputs that drive logic use structured output validated against Pydantic models: one retry on validation failure, then a clear error.
+- Record prompt version and model name on every session and report.
+- Cost guard: a configurable max number of turns and LLM tokens per interview.
 - **CV parsing:** `pypdf` / `python-docx` for text extraction, then LLM structured extraction into `CandidateProfile`. Fall back to OCR only if text extraction returns near-empty.
 - **Storage (MVP):** SQLite + local file storage behind a repository interface. Target later: Cloud SQL (Postgres) + GCS.
 - **Deploy target (later):** Cloud Run, europe-west2.
@@ -112,11 +116,23 @@ class InterviewSession(BaseModel):
 class FeedbackReport(BaseModel):
     outcome: Literal["proceed", "borderline", "not_yet"]
     summary: str
-    per_question: list[QuestionFeedback]   # question, answer_summary, score 1-5, notes
+    per_question: list[QuestionFeedback]   # question, answer_summary, score 1-5, notes, evidence[]
     strengths: list[str]
     gaps_vs_role: list[str]
     cv_suggestions: list[str]
+    prompt_version: str
+    model: str
+
+class EvidenceQuote(BaseModel):
+    turn_index: int
+    quote: str                   # verbatim from the transcript
 ```
+
+Every score in `QuestionFeedback` must have at least one `EvidenceQuote`; the evaluator rejects a report without it. Sub-models (`Role`, `Education`, `Project`, `Turn`, `PlannedTopic`, `QuestionFeedback`) are defined in `backend/app/models/`, which is the source of truth for fields.
+
+## Evaluation rubric (screening)
+
+Dimensions, each scored 1 to 5 with anchors defined in `backend/app/prompts/evaluator_v1.md`: communication clarity, consistency with the CV, depth on claimed work, role fit, motivation. The outcome (Proceed / Borderline / Not yet) is derived from the scores by a rule in code, not chosen freely by the LLM.
 
 ## Interview orchestrator
 
@@ -158,6 +174,8 @@ mock_interview/
 ## Working conventions for Claude Code
 
 - Work phase by phase. Do not start Phase 2 code until Phase 1 runs end to end with tests.
+- Phase 1 is done when: a candidate can upload a synthetic CV, pick ML Engineer and CV screening, answer by voice and by typing, finish, get a report with evidence, and delete their data; unit tests, lint, mypy and one Playwright happy path pass.
+- Later-phase ideas go in `docs/backlog.md`, not in code.
 - Before a significant design choice (new provider, storage change, avatar vendor), write a short ADR in `docs/adr/`.
 - Keep vendor SDK calls inside `providers/`. If you find one elsewhere, move it.
 - Every service gets unit tests with the LLM mocked; add one integration test per flow that hits the real LLM, marked `@pytest.mark.live` and skipped by default.

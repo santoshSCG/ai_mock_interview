@@ -12,7 +12,7 @@ from app.deps import build_live_runner, build_service
 from app.main import create_app
 from app.models.interview import InterviewSession, InterviewType, Stage, Turn, utcnow
 from app.models.profile import CandidateProfile
-from app.providers.live.fake import SPOKEN_ANSWER, FakeLive
+from app.providers.live.fake import FILLER, SPOKEN_ANSWER, FakeLive
 from app.providers.llm.fake import FakeLLM
 from app.providers.stt.fake import FakeSTT
 from app.services.interviews import InterviewService
@@ -152,6 +152,26 @@ def test_reconnect_resumes_with_transcript(
     resume = fake_live.sessions[1].received_text[0]
     assert resume.startswith(RESUME_UNANSWERED)  # left before answering: re-ask, no re-intro
     assert resume.endswith(ready["turns"][0]["text"])
+
+
+def test_question_spoken_with_tool_call_gets_a_silent_result(
+    settings: Settings, service: InterviewService, cv_pdf: bytes
+) -> None:
+    """A result that asks for a response makes the model add a filler line after the
+    question (seen live), which the candidate hears as a pause before they can answer."""
+    fake = FakeLive(audio_seconds_per_answer=0.5, speech_seconds=0.05, speak_with_tool=True)
+    runner = build_live_runner(settings, service, fake)
+    with TestClient(create_app(settings, service, runner)) as client:
+        interview_id = create_configured(client, cv_pdf)
+        with client.websocket_connect(f"/api/interviews/{interview_id}/live", headers=ORIGIN) as ws:
+            spoken_turn(ws)
+            ws.send_bytes(b"\x00\x00" * 8000)  # 0.5 s of audio: one spoken answer
+            spoken_turn(ws)
+    results = [r for r in fake.sessions[0].tool_results if r[0] == "log_question"]
+    assert len(results) >= 2
+    assert not any(respond for _, _, respond in results)
+    texts = [t.text for t in service.get(interview_id).turns]
+    assert FILLER not in texts
 
 
 def _session_with(*turns: tuple[str, str | None]) -> InterviewSession:

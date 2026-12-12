@@ -4,6 +4,10 @@ It answers text input, and treats every `audio_seconds_per_answer` of microphone
 one spoken answer with a fixed transcript. Like the real model (probe, 2026-12-12), it first
 calls `log_question` in a turn of its own and only speaks the question once the tool result
 arrives with respond=True; with a silent result it stays quiet.
+
+With `speak_with_tool=True` it behaves like the real model in the 2026-12-12 18:44 run:
+it speaks the question and calls `log_question` in the same turn, and a result with
+respond=True makes it add a filler line after the question.
 """
 
 import asyncio
@@ -27,6 +31,7 @@ from app.providers.live.base import (
 )
 
 SPOKEN_ANSWER = "I have five years of experience building ML systems."
+FILLER = "Take your time."
 _ASKING_STAGES = [s for s in STAGE_ORDER if s is not Stage.CLOSE]
 
 
@@ -44,7 +49,10 @@ class FakeLiveSession:
         audio_seconds_per_answer: float,
         speech_seconds: float,
         question_texts: list[str] | None = None,
+        *,
+        speak_with_tool: bool = False,
     ) -> None:
+        self._speak_with_tool = speak_with_tool
         self._queue: asyncio.Queue[LiveEvent | None] = asyncio.Queue()
         self._audio_bytes_per_answer = int(audio_seconds_per_answer * INPUT_SAMPLE_RATE * 2)
         self._audio_bytes = 0
@@ -79,7 +87,9 @@ class FakeLiveSession:
         self.tool_results.append((call.name, result, respond))
         if result.get("close_after_answer"):
             self._closing_after_answer = True
-        if call.name == "log_question" and respond and self._pending_question:
+        if call.name == "log_question" and respond and self._speak_with_tool:
+            self._say(FILLER)
+        elif call.name == "log_question" and respond and self._pending_question:
             text, self._pending_question = self._pending_question, None
             self._say(text)
 
@@ -109,7 +119,11 @@ class FakeLiveSession:
         )
         default = f"Question {self._questions}: tell me about {stage.value.replace('_', ' ')}."
         self._pending_question = self._question_texts.pop(0) if self._question_texts else default
-        self._queue.put_nowait(TurnComplete())
+        if self._speak_with_tool:
+            text, self._pending_question = self._pending_question, None
+            self._say(text)
+        else:
+            self._queue.put_nowait(TurnComplete())
 
     def _close(self) -> None:
         if self._closing:
@@ -136,7 +150,9 @@ class FakeLive:
         audio_seconds_per_answer: float = 2.0,
         speech_seconds: float = 0.4,
         question_texts: list[str] | None = None,
+        speak_with_tool: bool = False,
     ) -> None:
+        self.speak_with_tool = speak_with_tool
         self.audio_seconds_per_answer = audio_seconds_per_answer
         self.speech_seconds = speech_seconds
         self.question_texts = question_texts
@@ -152,7 +168,10 @@ class FakeLive:
         async def cm() -> AsyncIterator[FakeLiveSession]:
             self.setups.append(setup)
             session = FakeLiveSession(
-                self.audio_seconds_per_answer, self.speech_seconds, self.question_texts
+                self.audio_seconds_per_answer,
+                self.speech_seconds,
+                self.question_texts,
+                speak_with_tool=self.speak_with_tool,
             )
             self.sessions.append(session)
             try:

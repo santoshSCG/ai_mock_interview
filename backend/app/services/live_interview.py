@@ -183,6 +183,8 @@ class _TurnState:
     spoke: bool = False  # the model produced speech in the current turn
     spoke_since_candidate: bool = False  # the model has spoken since the candidate's last turn
     guard_pending: bool = False
+    # A log_question result held until we know whether the model speaks in this turn.
+    pending_tool: tuple[ToolCall, dict[str, Any]] | None = None
     ended: bool = False
     ended_early: bool = False
     first_audio_pending_since: float | None = None
@@ -283,6 +285,7 @@ class LiveInterviewRunner:
                 if isinstance(event, AudioOut):
                     await self._finish_candidate(session_id, client, live, state)
                     state.spoke = state.spoke_since_candidate = True
+                    await self._release_tool_result(live, state)
                     if state.first_audio_pending_since is not None:
                         logger.info(
                             "timing step=live:first_audio ms=%d",
@@ -323,6 +326,7 @@ class LiveInterviewRunner:
                     await self._finish_interviewer(session_id, client, state, interrupted=True)
                     await self._send_guard_if_needed(live, state)
                 elif isinstance(event, TurnComplete):
+                    await self._release_tool_result(live, state)
                     await self._finish_candidate(session_id, client, live, state)
                     await self._finish_interviewer(session_id, client, state)
                     await client.send_event({"type": "turn_complete"})
@@ -468,8 +472,9 @@ class LiveInterviewRunner:
             state.topic, state.is_followup = decision.topic, decision.is_followup
             if decision.last_question:
                 state.close_after_answer = True
-            # respond=True: the Live model waits for the result before it speaks the question.
-            await live.send_tool_result(call, decision.result, respond=True)
+            state.pending_tool = (call, decision.result)
+            if state.spoke:
+                await self._release_tool_result(live, state)
             await client.send_event(
                 {
                     "type": "progress",
@@ -491,6 +496,20 @@ class LiveInterviewRunner:
                 )
         else:
             await live.send_tool_result(call, {"ok": False, "error": "unknown tool"})
+
+    async def _release_tool_result(self, live: LiveSession, state: _TurnState) -> None:
+        """Send a held log_question result.
+
+        If the model is speaking the question in this turn, the result goes silently: a
+        result that asks for a response makes it add a second line ("take your time") after
+        the question, which the candidate hears as a pause before they can answer. If the
+        turn was only the tool call, the model is waiting, so the result asks it to speak.
+        """
+        if state.pending_tool is None:
+            return
+        call, result = state.pending_tool
+        state.pending_tool = None
+        await live.send_tool_result(call, result, respond=not state.spoke)
 
     async def _send_guard_if_needed(self, live: LiveSession, state: _TurnState) -> None:
         if state.guard_pending:

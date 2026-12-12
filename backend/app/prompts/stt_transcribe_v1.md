@@ -1,0 +1,1 @@
+Transcribe this audio clip of a job candidate answering an interview question. Return only the verbatim transcript as plain text, in the language spoken. Do not add commentary, speaker labels or timestamps. If there is no speech, return an empty string.

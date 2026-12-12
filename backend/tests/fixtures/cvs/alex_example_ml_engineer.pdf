@@ -1,0 +1,48 @@
+%PDF-1.4
+1 0 obj
+<< /Type /Catalog /Pages 2 0 R >>
+endobj
+2 0 obj
+<< /Type /Pages /Kids [3 0 R] /Count 1 >>
+endobj
+3 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 842] /Resources << /Font << /F1 5 0 R >> >> /Contents 4 0 R >>
+endobj
+4 0 obj
+<< /Length 704 >>
+stream
+BT
+/F1 11 Tf
+50 780 Td
+14 TL
+(Alex Example) Tj T*
+(Machine Learning Engineer) Tj T*
+(Experience) Tj T*
+(ML Engineer, Synthetic Analytics Ltd, Jan 2021 to present) Tj T*
+(- Built a real-time recommendation service in Python and PyTorch serving 2M users) Tj T*
+(- Cut model serving latency by 40% by moving inference to ONNX Runtime on Kubernetes) Tj T*
+(- Set up MLflow model registry and CI for 12 production models) Tj T*
+(Data Scientist, Example Retail plc, Jan 2019 to Dec 2020) Tj T*
+(- Built a churn model with XGBoost that reduced churn by 8%) Tj T*
+(Education) Tj T*
+(MSc Computer Science, University of Nowhere, 2018) Tj T*
+(Skills: Python, PyTorch, Kubernetes, MLflow, SQL, AWS, Docker) Tj T*
+ET
+endstream
+endobj
+5 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>
+endobj
+xref
+0 6
+0000000000 65535 f 
+0000000009 00000 n 
+0000000058 00000 n 
+0000000115 00000 n 
+0000000241 00000 n 
+0000000996 00000 n 
+trailer
+<< /Size 6 /Root 1 0 R >>
+startxref
+1066
+%%EOF

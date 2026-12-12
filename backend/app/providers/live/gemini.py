@@ -9,6 +9,7 @@ stream continues. Context window compression lifts the 15-minute audio session l
 import asyncio
 import contextlib
 import logging
+import time
 from collections.abc import AsyncIterator
 from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from typing import Any
@@ -178,9 +179,11 @@ class GeminiLiveSession:
             if session is None:
                 return
             go_away = False
+            stats = _TurnStats()
             try:
                 # receive() yields one model turn; the outer loop asks for the next one.
                 async for message in session.receive():
+                    stats.add(message)
                     if message.session_resumption_update:
                         update = message.session_resumption_update
                         if update.resumable and update.new_handle:
@@ -191,6 +194,7 @@ class GeminiLiveSession:
                         go_away = True
                     for event in _to_events(message):
                         yield event
+                stats.log()
             except genai_errors.APIError as exc:
                 if exc.code == 1000 and self._session is None:
                     return  # closed by us
@@ -199,6 +203,45 @@ class GeminiLiveSession:
                 continue
             if go_away:
                 await self._reconnect()
+
+
+class _TurnStats:
+    """Per-turn counters for diagnostics. Logs sizes and flags only, never content."""
+
+    def __init__(self) -> None:
+        self.start = time.perf_counter()
+        self.counts: dict[str, int] = {}
+
+    def add(self, message: types.LiveServerMessage) -> None:
+        def bump(key: str, n: int = 1) -> None:
+            self.counts[key] = self.counts.get(key, 0) + n
+
+        sc = message.server_content
+        if message.tool_call and message.tool_call.function_calls:
+            for fc in message.tool_call.function_calls:
+                bump(f"tool:{fc.name}")
+        if sc is None:
+            return
+        if sc.model_turn and sc.model_turn.parts:
+            bump(
+                "audio_bytes",
+                sum(len(p.inline_data.data or b"") for p in sc.model_turn.parts if p.inline_data),
+            )
+        if sc.output_transcription and sc.output_transcription.text:
+            bump("out_tx_chars", len(sc.output_transcription.text))
+        if sc.input_transcription and sc.input_transcription.text:
+            bump("in_tx_chars", len(sc.input_transcription.text))
+        if sc.interrupted:
+            bump("interrupted")
+        if sc.turn_complete:
+            bump("turn_complete")
+
+    def log(self) -> None:
+        logger.info(
+            "live turn: ms=%d %s",
+            (time.perf_counter() - self.start) * 1000,
+            " ".join(f"{k}={v}" for k, v in sorted(self.counts.items())) or "empty",
+        )
 
 
 def _to_events(message: types.LiveServerMessage) -> list[LiveEvent]:

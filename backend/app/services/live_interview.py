@@ -234,9 +234,12 @@ class LiveInterviewRunner:
     async def _pump(
         self, session_id: str, live: LiveSession, client: ClientChannel, state: _TurnState
     ) -> None:
+        mic = _MicStats(session_id)
+
         async def from_client() -> None:
             async for message in client.incoming():
                 if isinstance(message, ClientAudio):
+                    mic.add(message.data)
                     await live.send_audio(message.data)
                 elif isinstance(message, ClientText):
                     text = sanitize_typed(message.text)
@@ -488,6 +491,34 @@ class LiveInterviewRunner:
             if text:
                 await self._store(session_id, client, "candidate", text, state, source="voice")
             await self._finish_interviewer(session_id, client, state, interrupted=True)
+
+
+class _MicStats:
+    """Logs how much microphone audio arrives and how loud it is, every few seconds."""
+
+    INTERVAL = 5.0
+
+    def __init__(self, session_id: str) -> None:
+        self._id = session_id
+        self._since = time.perf_counter()
+        self._bytes = 0
+        self._peak = 0
+
+    def add(self, pcm: bytes) -> None:
+        self._bytes += len(pcm)
+        samples = memoryview(pcm).cast("h")
+        self._peak = max(self._peak, max((abs(x) for x in samples[::8]), default=0))
+        now = time.perf_counter()
+        if now - self._since >= self.INTERVAL:
+            seconds = self._bytes / 2 / 16_000
+            logger.info(
+                "live mic: id=%s audio_s=%.1f in %.1f s, peak=%d (of 32767)",
+                self._id,
+                seconds,
+                now - self._since,
+                self._peak,
+            )
+            self._since, self._bytes, self._peak = now, 0, 0
 
 
 def _count_intervention(session: InterviewSession) -> None:

@@ -79,6 +79,9 @@ async def run_variant(
     config: types.LiveConnectConfig,
     kickoff: Callable[[Any], Awaitable[None]],
     then_speak: bool = False,
+    scheduling: types.FunctionResponseScheduling = types.FunctionResponseScheduling.WHEN_IDLE,
+    stream_end: bool = False,
+    turns_needed: int = 1,
 ) -> None:
     print(f"\n=== {name} ===", flush=True)
     start = time.perf_counter()
@@ -105,20 +108,20 @@ async def run_variant(
                                         id=c.id,
                                         name=c.name,
                                         response={"ok": True},
-                                        scheduling=types.FunctionResponseScheduling.SILENT,
+                                        scheduling=scheduling,
                                     )
                                     for c in message.tool_call.function_calls
                                 ]
                             )
                     turns += 1
                     print(f"{ms()}  -- receive() returned (turn {turns})", flush=True)
-                    if turns >= (2 if then_speak else 1):
+                    if turns >= turns_needed:
                         return
 
             async def speak() -> None:
                 if not then_speak:
                     return
-                await asyncio.sleep(8)
+                await asyncio.sleep(6)
                 pcm = ANSWER.read_bytes()
                 print(
                     f"{ms()}  sending {len(pcm) / 32000:.1f}s of answer audio + 2s silence",
@@ -129,11 +132,14 @@ async def run_variant(
                         audio=types.Blob(data=pcm[i : i + 3200], mime_type="audio/pcm;rate=16000")
                     )
                     await asyncio.sleep(0.1)
-                for _ in range(20):
-                    await session.send_realtime_input(
-                        audio=types.Blob(data=b"\x00" * 3200, mime_type="audio/pcm;rate=16000")
-                    )
-                    await asyncio.sleep(0.1)
+                if stream_end:
+                    await session.send_realtime_input(audio_stream_end=True)
+                else:
+                    for _ in range(20):
+                        await session.send_realtime_input(
+                            audio=types.Blob(data=b"\x00" * 3200, mime_type="audio/pcm;rate=16000")
+                        )
+                        await asyncio.sleep(0.1)
                 print(f"{ms()}  audio sent", flush=True)
 
             await asyncio.wait_for(
@@ -176,6 +182,7 @@ async def main() -> None:
     )
     minimal = types.LiveConnectConfig(
         response_modalities=[types.Modality.AUDIO],
+        input_audio_transcription=types.AudioTranscriptionConfig(),
         output_audio_transcription=types.AudioTranscriptionConfig(),
     )
     app_config = GeminiLive(
@@ -186,30 +193,55 @@ async def main() -> None:
     )._config(
         LiveSetup(system_instruction="You are a friendly screening interviewer.", tools=TOOLS)
     )
-    no_tools = app_config.model_copy(update={"tools": None})
+    when_idle = types.FunctionResponseScheduling.WHEN_IDLE
+    interrupt = types.FunctionResponseScheduling.INTERRUPT
 
     await run_variant(
-        client, model, "1 minimal config, client_content", minimal, client_content(PROMPT)
-    )
-    await run_variant(
-        client, model, "2 minimal config, realtime text", minimal, realtime_text(PROMPT)
-    )
-    await run_variant(
-        client, model, "3 app config without tools, realtime text", no_tools, realtime_text(PROMPT)
-    )
-    await run_variant(
-        client, model, "4 app config with tools, realtime text", app_config, realtime_text(PROMPT)
-    )
-    await run_variant(
-        client, model, "5 app config with tools, client_content", app_config, client_content(PROMPT)
+        client,
+        model,
+        "A tools, tool result WHEN_IDLE (should speak)",
+        app_config,
+        realtime_text(PROMPT),
+        scheduling=when_idle,
+        turns_needed=2,
     )
     await run_variant(
         client,
         model,
-        "6 app config, realtime text, then spoken answer",
+        "B tools, tool result INTERRUPT (should speak)",
+        app_config,
+        realtime_text(PROMPT),
+        scheduling=interrupt,
+        turns_needed=2,
+    )
+    await run_variant(
+        client,
+        model,
+        "C no tools, spoken answer + 2 s silence",
+        minimal,
+        realtime_text(PROMPT),
+        then_speak=True,
+        turns_needed=2,
+    )
+    await run_variant(
+        client,
+        model,
+        "D no tools, spoken answer + audio_stream_end",
+        minimal,
+        realtime_text(PROMPT),
+        then_speak=True,
+        stream_end=True,
+        turns_needed=2,
+    )
+    await run_variant(
+        client,
+        model,
+        "E app config, WHEN_IDLE, spoken answer (full app path)",
         app_config,
         realtime_text(PROMPT),
         then_speak=True,
+        scheduling=when_idle,
+        turns_needed=4,
     )
 
 

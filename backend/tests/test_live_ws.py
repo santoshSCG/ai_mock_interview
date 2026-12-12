@@ -44,6 +44,17 @@ def until(ws: WebSocketTestSession, event_type: str, limit: int = 200) -> list[d
     raise AssertionError(f"no {event_type} event")
 
 
+def spoken_turn(ws: WebSocketTestSession) -> list[dict[str, Any]]:
+    """Read until the interviewer has finished a spoken turn (skips tool-only turns)."""
+    seen: list[dict[str, Any]] = []
+    for _ in range(10):
+        events = until(ws, "turn_complete")
+        seen += events
+        if any(e.get("speaker") == "interviewer" and e.get("final") for e in events):
+            return seen
+    raise AssertionError("no spoken interviewer turn")
+
+
 def test_voice_interview_end_to_end(
     client: TestClient, service: InterviewService, fake_live: FakeLive, cv_pdf: bytes
 ) -> None:
@@ -51,19 +62,19 @@ def test_voice_interview_end_to_end(
     with client.websocket_connect(f"/api/interviews/{interview_id}/live", headers=ORIGIN) as ws:
         ready = until(ws, "ready")[-1]
         assert ready["resumed"] is False
-        events = until(ws, "turn_complete")
+        events = spoken_turn(ws)
         assert any(e["type"] == "progress" for e in events)
         finals = [e for e in events if e["type"] == "transcript" and e["final"]]
         assert finals[-1]["speaker"] == "interviewer"
 
         # Spoken answer: the fake transcribes every 0.5 s of audio as one answer.
         ws.send_bytes(HALF_SECOND_PCM)
-        events = until(ws, "turn_complete")
+        events = spoken_turn(ws)
         candidate = [e for e in events if e.get("speaker") == "candidate" and e["final"]]
         assert candidate[0]["text"] == SPOKEN_ANSWER
 
         ws.send_text(json.dumps({"type": "text", "text": "A typed answer about MLflow."}))
-        until(ws, "turn_complete")
+        spoken_turn(ws)
         ws.send_text(json.dumps({"type": "end"}))
         until(ws, "ended")
 
@@ -95,9 +106,9 @@ def test_question_cap_closes_interview(
     with TestClient(create_app(settings, service, build_live_runner(settings, service, live))) as c:
         interview_id = create_configured(c, cv_pdf)
         with c.websocket_connect(f"/api/interviews/{interview_id}/live", headers=ORIGIN) as ws:
-            until(ws, "turn_complete")
+            spoken_turn(ws)
             ws.send_bytes(HALF_SECOND_PCM)
-            until(ws, "turn_complete")  # question 2, flagged as the last one
+            spoken_turn(ws)  # question 2, flagged as the last one
             ws.send_bytes(HALF_SECOND_PCM)  # answer -> bridge sends the close instruction
             until(ws, "ended")
     session = service.get(interview_id)
@@ -113,8 +124,8 @@ def test_guard_makes_model_retract(settings: Settings, fake_llm: FakeLLM, cv_pdf
     with TestClient(create_app(settings, service, build_live_runner(settings, service, live))) as c:
         interview_id = create_configured(c, cv_pdf)
         with c.websocket_connect(f"/api/interviews/{interview_id}/live", headers=ORIGIN) as ws:
-            until(ws, "turn_complete")
-            until(ws, "turn_complete")  # the model reacts to the guard instruction
+            spoken_turn(ws)
+            spoken_turn(ws)  # the model reacts to the guard instruction
     assert service.get(interview_id).guard_interventions == 1
     assert any("protected characteristic" in t for t in live.sessions[0].received_text)
 
@@ -125,12 +136,12 @@ def test_reconnect_resumes_with_transcript(
     interview_id = create_configured(client, cv_pdf)
     url = f"/api/interviews/{interview_id}/live"
     with client.websocket_connect(url, headers=ORIGIN) as ws:
-        until(ws, "turn_complete")
+        spoken_turn(ws)
     with client.websocket_connect(url, headers=ORIGIN) as ws:
         ready = until(ws, "ready")[-1]
         assert ready["resumed"] is True
         assert ready["turns"][0]["speaker"] == "interviewer"
-        until(ws, "turn_complete")
+        spoken_turn(ws)
     assert "<transcript_so_far>" in fake_live.setups[1].system_instruction
     assert (
         fake_live.sessions[1].received_text[0].startswith("[control] The connection was restored")

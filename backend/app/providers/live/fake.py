@@ -1,8 +1,9 @@
 """Scripted Live provider for tests and LIVE_PROVIDER=fake (demo, Playwright).
 
 It answers text input, and treats every `audio_seconds_per_answer` of microphone audio as
-one spoken answer with a fixed transcript. Each interviewer turn logs a question through
-the `log_question` tool, speaks a short tone and completes.
+one spoken answer with a fixed transcript. Like the real model (probe, 2026-12-12), it first
+calls `log_question` in a turn of its own and only speaks the question once the tool result
+arrives with respond=True; with a silent result it stays quiet.
 """
 
 import asyncio
@@ -51,6 +52,7 @@ class FakeLiveSession:
         self._questions = 0
         self._closing = False
         self._closing_after_answer = False
+        self._pending_question: str | None = None
         self._question_texts = list(question_texts or [])
         self.received_text: list[str] = []
         self.tool_results: list[tuple[str, dict[str, Any], bool]] = []
@@ -77,6 +79,9 @@ class FakeLiveSession:
         self.tool_results.append((call.name, result, respond))
         if result.get("close_after_answer"):
             self._closing_after_answer = True
+        if call.name == "log_question" and respond and self._pending_question:
+            text, self._pending_question = self._pending_question, None
+            self._say(text)
 
     def _say(self, text: str) -> None:
         half = len(text) // 2
@@ -103,7 +108,8 @@ class FakeLiveSession:
             )
         )
         default = f"Question {self._questions}: tell me about {stage.value.replace('_', ' ')}."
-        self._say(self._question_texts.pop(0) if self._question_texts else default)
+        self._pending_question = self._question_texts.pop(0) if self._question_texts else default
+        self._queue.put_nowait(TurnComplete())
 
     def _close(self) -> None:
         if self._closing:
@@ -111,6 +117,7 @@ class FakeLiveSession:
         self._closing = True
         self._say("Thank you for your time today. That is the end of the interview.")
         self._queue.put_nowait(ToolCall(call_id="end", name="end_interview", args={}))
+        self._queue.put_nowait(TurnComplete())
 
     async def events(self) -> AsyncIterator[LiveEvent]:
         while True:

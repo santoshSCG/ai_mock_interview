@@ -157,6 +157,8 @@ class _TurnState:
     close_sent_at: int | None = None  # interviewer_turns when the close instruction went out
     close_after_answer: bool = False
     end_requested: bool = False
+    spoke: bool = False  # the model produced speech in the current turn
+    spoke_since_candidate: bool = False  # the model has spoken since the candidate's last turn
     guard_pending: bool = False
     ended: bool = False
     ended_early: bool = False
@@ -242,6 +244,7 @@ class LiveInterviewRunner:
                         continue
                     await self._finish_interviewer(session_id, client, state, interrupted=True)
                     await self._store(session_id, client, "candidate", text, state, source="typed")
+                    state.spoke_since_candidate = False
                     state.first_audio_pending_since = time.perf_counter()
                     await live.send_text(f"[candidate typed] {text}")
                     await self._after_candidate(live, state)
@@ -253,6 +256,7 @@ class LiveInterviewRunner:
             async for event in live.events():
                 if isinstance(event, AudioOut):
                     await self._finish_candidate(session_id, client, live, state)
+                    state.spoke = state.spoke_since_candidate = True
                     if state.first_audio_pending_since is not None:
                         logger.info(
                             "timing step=live:first_audio ms=%d",
@@ -262,6 +266,7 @@ class LiveInterviewRunner:
                     await client.send_audio(event.data)
                 elif isinstance(event, InterviewerText):
                     await self._finish_candidate(session_id, client, live, state)
+                    state.spoke = state.spoke_since_candidate = True
                     state.interviewer += event.text
                     await client.send_event(
                         {
@@ -272,8 +277,8 @@ class LiveInterviewRunner:
                         }
                     )
                 elif isinstance(event, CandidateText):
-                    if not state.candidate:
-                        state.first_audio_pending_since = None
+                    # Reply latency is measured from the last piece of the candidate's speech.
+                    state.first_audio_pending_since = time.perf_counter()
                     state.candidate += event.text
                     await client.send_event(
                         {
@@ -296,10 +301,15 @@ class LiveInterviewRunner:
                     await self._finish_interviewer(session_id, client, state)
                     await client.send_event({"type": "turn_complete"})
                     await self._send_guard_if_needed(live, state)
-                    if state.end_requested or (
-                        state.close_sent_at is not None
+                    spoke, state.spoke = state.spoke, False
+                    # A turn can be only a tool call (no speech); never end on one of those
+                    # unless the closing words were already spoken.
+                    closed_by_limit = (
+                        spoke
+                        and state.close_sent_at is not None
                         and state.interviewer_turns > state.close_sent_at
-                    ):
+                    )
+                    if state.end_requested or closed_by_limit:
                         state.ended = True
                         return
                 if state.ended:
@@ -382,6 +392,7 @@ class LiveInterviewRunner:
         if not text:
             return
         await self._store(session_id, client, "candidate", text, state, source="voice")
+        state.spoke_since_candidate = False
         await self._after_candidate(live, state)
 
     async def _after_candidate(self, live: LiveSession, state: _TurnState) -> None:
@@ -431,7 +442,8 @@ class LiveInterviewRunner:
             state.topic, state.is_followup = decision.topic, decision.is_followup
             if decision.last_question:
                 state.close_after_answer = True
-            await live.send_tool_result(call, decision.result)
+            # respond=True: the Live model waits for the result before it speaks the question.
+            await live.send_tool_result(call, decision.result, respond=True)
             await client.send_event(
                 {
                     "type": "progress",
@@ -440,8 +452,17 @@ class LiveInterviewRunner:
                 }
             )
         elif call.name == "end_interview":
-            state.end_requested = True
-            await live.send_tool_result(call, {"ok": True})
+            if state.spoke or state.spoke_since_candidate:
+                state.end_requested = True
+                await live.send_tool_result(call, {"ok": True})
+            else:
+                # Called before saying goodbye: let it speak, end after that turn.
+                state.close_sent_at = state.interviewer_turns
+                await live.send_tool_result(
+                    call,
+                    {"ok": True, "note": "Say your closing words now. Ask no question."},
+                    respond=True,
+                )
         else:
             await live.send_tool_result(call, {"ok": False, "error": "unknown tool"})
 

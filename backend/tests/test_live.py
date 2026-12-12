@@ -75,9 +75,11 @@ def test_live_api_voice_turns() -> None:
                 heard += event.text
             elif isinstance(event, ToolCall):
                 tools.append(event.name)
-                await session.send_tool_result(event, {"ok": True, "main_questions_left": 5})
-            elif isinstance(event, TurnComplete):
-                break
+                await session.send_tool_result(
+                    event, {"ok": True, "main_questions_left": 5}, respond=True
+                )
+            elif isinstance(event, TurnComplete) and (said or first_audio is not None):
+                break  # skip tool-only turns
         return first_audio, said, heard, tools
 
     async def run() -> None:

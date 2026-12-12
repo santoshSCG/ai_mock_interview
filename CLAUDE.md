@@ -62,7 +62,7 @@ Build in layers so the avatar can be added without rewriting the interview logic
 ### Phases (build in this order, each one working end to end)
 
 - **Phase 1 (done): screening interview, text out, voice in.** CV upload, parsing, chat-style screening interview, push-to-talk voice answers (batch STT per clip, editable transcript, typed fallback), feedback report.
-- **Phase 2 (current): live voice interview with a simple avatar.** Gemini Live API over a backend WebSocket bridge: hands-free turn-taking with VAD, barge-in, transcripts of both sides, browser avatar with idle/listening/thinking/speaking states (no lip sync), limits enforced via a silent `log_question` tool, plan and report prepared in the background.
+- **Phase 2 (current): live voice interview with a simple avatar.** Gemini Live API over a backend WebSocket bridge: hands-free turn-taking with VAD, barge-in, transcripts of both sides, browser avatar with idle/listening/thinking/speaking states (no lip sync), limits enforced via a `log_question` tool, plan and report prepared in the background.
 - **Phase 3: lip-synced avatar.** Replace the simple avatar with a lip-synced talking avatar driven by the interviewer's TTS audio.
 - **Phase 4: role-specific rounds.** ML Engineer technical screen, ML system design, and so on, as pluggable interview "templates".
 

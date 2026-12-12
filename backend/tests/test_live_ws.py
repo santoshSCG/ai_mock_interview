@@ -89,7 +89,7 @@ def test_voice_interview_end_to_end(
     sources = [t.source for t in session.turns if t.speaker == "candidate"]
     assert sources == ["voice", "typed"]
     assert session.main_question_count == 3
-    assert session.prompt_versions["live_interviewer"] == "v3"
+    assert session.prompt_versions["live_interviewer"] == "v4"
     assert "[candidate typed] A typed answer about MLflow." in fake_live.sessions[0].received_text
     setup = fake_live.setups[0]
     assert "Machine Learning Engineer" in setup.system_instruction
@@ -265,6 +265,19 @@ def test_policy_stage_order_min_questions_and_last_question() -> None:
     d = policy.on_question(s, {"stage": "close", "topic": "c", "is_followup": False})
     assert s.stage is Stage.PROBE_CLAIMS and d.last_question
     assert "last question" in d.result["note"]
+
+
+def test_policy_nudges_drilling_after_a_brief_unprobed_answer() -> None:
+    policy, s = LivePolicy(LIMITS), live_session()
+    policy.on_question(s, {"stage": "probe_claims", "topic": "a", "is_followup": False})
+    s.turns.append(
+        Turn(speaker="candidate", text="We used the native monitoring.", stage=Stage.PROBE_CLAIMS)
+    )
+    d = policy.on_question(s, {"stage": "probe_claims", "topic": "b", "is_followup": False})
+    assert "drill into it" in d.result["note"]
+    s.turns.append(Turn(speaker="candidate", text="Long answer. " * 30, stage=Stage.PROBE_CLAIMS))
+    d = policy.on_question(s, {"stage": "probe_claims", "topic": "c", "is_followup": False})
+    assert "drill into it" not in d.result.get("note", "")
 
 
 def test_policy_too_early_for_candidate_questions() -> None:

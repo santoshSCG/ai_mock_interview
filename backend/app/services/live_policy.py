@@ -53,6 +53,13 @@ class LivePolicy:
             elif target > current:
                 session.stage = requested
 
+        if not is_followup and _moved_on_from_brief_answer(session):
+            notes.append(
+                "The candidate's last answer was brief and had no follow-up. When an answer "
+                "is short or vague, drill into it before changing topic: ask what they "
+                "personally did, a concrete decision and why, or a number or result."
+            )
+
         if is_followup:
             session.current_topic_followups += 1
         else:
@@ -96,3 +103,20 @@ def _parse_stage(value: object) -> Stage | None:
         return Stage(str(value))
     except ValueError:
         return None
+
+
+# Answers shorter than this (in words) count as brief when deciding whether to drill.
+BRIEF_ANSWER_WORDS = 45
+_DEPTH_STAGES = {Stage.CV_WALKTHROUGH, Stage.PROBE_CLAIMS, Stage.MOTIVATION_FIT}
+
+
+def _moved_on_from_brief_answer(session: InterviewSession) -> bool:
+    """The model is changing topic right after a brief answer on a topic it never probed."""
+    if session.current_topic_followups or not session.turns:
+        return False
+    answer = session.turns[-1]
+    return (
+        answer.speaker == "candidate"
+        and answer.stage in _DEPTH_STAGES
+        and len(answer.text.split()) < BRIEF_ANSWER_WORDS
+    )

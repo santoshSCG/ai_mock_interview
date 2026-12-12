@@ -41,7 +41,7 @@ from app.services.guard import protected_terms_in
 from app.services.interviews import InterviewService
 from app.services.live_policy import LivePolicy
 
-PROMPT = ("live_interviewer", "v3")
+PROMPT = ("live_interviewer", "v4")
 HARD_STOP_AFTER_LIMIT = timedelta(minutes=2)
 TIMER_INTERVAL_SECONDS = 2.0
 logger = logging.getLogger(__name__)
@@ -77,8 +77,8 @@ TOOLS = [
 ]
 
 KICKOFF = (
-    "[control] Start the interview now: greet the candidate warmly, with a moment of small "
-    "talk, before the first question."
+    "[control] Start the interview now: greet the candidate briefly and naturally, then ask "
+    "the first question."
 )
 RESUME_ANSWERED = (
     "[control] The connection dropped and is now restored. Do not greet the candidate or "

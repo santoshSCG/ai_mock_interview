@@ -36,6 +36,7 @@ class Limits:
     max_followups_per_topic: int
     time_limit: timedelta
     max_total_turns: int
+    max_llm_tokens: int = 400_000
 
 
 class Orchestrator:
@@ -52,10 +53,12 @@ class Orchestrator:
             raise ConflictError("This interview has already started.")
         if not session.target_role or not session.interview_type:
             raise ConflictError("Choose a target role and interview type first.")
+        plan_system, plan_user = load_prompt(*PLAN_PROMPT), self._plan_context(session)
+        session.llm_tokens_estimate += _estimate_tokens(plan_system, plan_user)
         plan = generate_validated(
             self._llm,
-            system=load_prompt(*PLAN_PROMPT),
-            user=self._plan_context(session),
+            system=plan_system,
+            user=plan_user,
             schema=InterviewPlan,
             validate=_validate_plan,
             purpose="Interview planning",
@@ -112,14 +115,19 @@ class Orchestrator:
             return True
         if utcnow() - session.started_at >= limits.time_limit:
             return True
+        if session.llm_tokens_estimate >= limits.max_llm_tokens:
+            return True
         return len(session.turns) >= limits.max_total_turns - 1
 
-    def _interviewer_turn(self, session: InterviewSession) -> Turn:
+    def _interviewer_turn(self, session: InterviewSession, *, hold_stage: bool = False) -> Turn:
         followups_left = self._limits.max_followups_per_topic - session.current_topic_followups
+        system = load_prompt(*INTERVIEWER_PROMPT)
+        user = self._turn_context(session, followups_left, hold_stage=hold_stage)
+        session.llm_tokens_estimate += _estimate_tokens(system, user)
         result = generate_validated(
             self._llm,
-            system=load_prompt(*INTERVIEWER_PROMPT),
-            user=self._turn_context(session, followups_left),
+            system=system,
+            user=user,
             schema=InterviewerTurn,
             validate=_validate_utterance,
             purpose="Interviewer turn",
@@ -131,9 +139,20 @@ class Orchestrator:
             logger.info("Follow-up limit reached; treating turn as a new topic")
             is_followup = False
 
-        if not closing and result.advance_state:
-            session.stage = _next_stage(session.stage)
-            closing = session.stage is Stage.CLOSE
+        if not closing and result.advance_state and not hold_stage:
+            target = _next_stage(session.stage)
+            if target is Stage.CLOSE:
+                # The utterance was not written as a closing. Regenerate it as one.
+                session.stage = Stage.CLOSE
+                return self._interviewer_turn(session)
+            if (
+                target is Stage.CANDIDATE_QUESTIONS
+                and session.main_question_count + 1 < self._limits.min_main_questions
+            ):
+                # Too few questions so far: stay in the current stage and ask another.
+                logger.info("Below minimum questions; holding stage %s", session.stage.value)
+                return self._interviewer_turn(session, hold_stage=True)
+            session.stage = target
 
         if is_followup:
             session.current_topic_followups += 1
@@ -163,18 +182,26 @@ class Orchestrator:
             parts.append(f"<job_description>\n{session.job_description}\n</job_description>")
         return "\n\n".join(parts)
 
-    def _turn_context(self, session: InterviewSession, followups_left: int) -> str:
+    def _turn_context(
+        self, session: InterviewSession, followups_left: int, *, hold_stage: bool = False
+    ) -> str:
         limits = self._limits
         elapsed = (utcnow() - session.started_at) if session.started_at else timedelta(0)
         plan = [t.model_dump(mode="json") for t in session.plan]
         transcript = [
             {"speaker": t.speaker, "stage": t.stage.value, "text": t.text} for t in session.turns
         ]
-        stage_note = (
-            "The interview must now close. Thank the candidate and end. Ask no question."
-            if session.stage is Stage.CLOSE
-            else f"Stages in order: {', '.join(s.value for s in STAGE_ORDER)}."
-        )
+        if session.stage is Stage.CLOSE:
+            stage_note = (
+                "The interview must now close. Thank the candidate and end. Ask no question."
+            )
+        elif hold_stage:
+            stage_note = (
+                "Stay in the current stage: ask another main question from the plan or CV. "
+                "Set advance_state to false."
+            )
+        else:
+            stage_note = f"Stages in order: {', '.join(s.value for s in STAGE_ORDER)}."
         return "\n".join(
             [
                 f"Target role: {session.target_role}",
@@ -195,6 +222,11 @@ class Orchestrator:
 def _next_stage(stage: Stage) -> Stage:
     index = STAGE_ORDER.index(stage)
     return STAGE_ORDER[min(index + 1, len(STAGE_ORDER) - 1)]
+
+
+def _estimate_tokens(*texts: str) -> int:
+    """Rough token estimate (about 4 characters per token) for the cost guard."""
+    return sum(len(t) for t in texts) // 4
 
 
 def _first_name(name: str | None) -> str:

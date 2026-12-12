@@ -24,6 +24,8 @@ def test_upload_returns_summary(client: TestClient, cv_pdf: bytes) -> None:
     assert r.status_code == 201
     body = r.json()
     assert body["profile_summary"]["headline"] == "Machine Learning Engineer"
+    view = client.get(f"/api/interviews/{body['id']}").json()
+    assert view["state"] == "created"
     assert "name" not in body["profile_summary"]
 
 
@@ -127,3 +129,9 @@ def test_retention_purge(service: InterviewService, cv_pdf: bytes) -> None:
     assert service.purge_older_than(utcnow() + timedelta(seconds=1)) == 1
     assert service.purge_older_than(utcnow()) == 0
     del session
+
+
+def test_session_records_cv_prompt_version(service: InterviewService, cv_pdf: bytes) -> None:
+    session = service.create_from_cv("cv.pdf", cv_pdf)
+    assert session.prompt_versions == {"cv_parser": "v1"}
+    assert session.model == "fake-llm"

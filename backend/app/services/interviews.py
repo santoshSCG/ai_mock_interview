@@ -7,7 +7,7 @@ Raw audio is never stored.
 import logging
 import secrets
 import threading
-from collections import defaultdict
+import weakref
 from collections.abc import Iterator
 from contextlib import contextmanager
 from datetime import datetime
@@ -17,6 +17,8 @@ from app.models.profile import CandidateProfile
 from app.models.report import FeedbackReport
 from app.providers.errors import ProviderError
 from app.providers.stt.base import SpeechToText
+from app.services.cv_parser import PROMPT_NAME as CV_PROMPT_NAME
+from app.services.cv_parser import PROMPT_VERSION as CV_PROMPT_VERSION
 from app.services.cv_parser import CvParser
 from app.services.errors import ConflictError, InvalidInputError, NotFoundError, UpstreamError
 from app.services.evaluator import Evaluator
@@ -25,6 +27,19 @@ from app.storage.base import InterviewRepository
 
 ALLOWED_AUDIO_TYPES = {"audio/webm", "audio/ogg", "audio/mp4", "audio/mpeg", "audio/wav"}
 logger = logging.getLogger(__name__)
+
+
+class _Lock:
+    """threading.Lock cannot be weak-referenced, so wrap it."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+
+    def __enter__(self) -> None:
+        self._lock.acquire()
+
+    def __exit__(self, *_exc: object) -> None:
+        self._lock.release()
 
 
 class InterviewService:
@@ -44,7 +59,8 @@ class InterviewService:
         self._evaluator = evaluator
         self._stt = stt
         self._max_audio_bytes = max_audio_bytes
-        self._locks: defaultdict[str, threading.Lock] = defaultdict(threading.Lock)
+        # Weak values: a lock lives only while some request holds it.
+        self._locks: weakref.WeakValueDictionary[str, _Lock] = weakref.WeakValueDictionary()
         self._locks_guard = threading.Lock()
 
     @property
@@ -55,7 +71,10 @@ class InterviewService:
     def _locked(self, session_id: str) -> Iterator[InterviewSession]:
         """Serialise read-modify-write on one session (double clicks, retries)."""
         with self._locks_guard:
-            lock = self._locks[session_id]
+            lock = self._locks.get(session_id)
+            if lock is None:
+                lock = _Lock()
+                self._locks[session_id] = lock
         with lock:
             session = self._repo.get(session_id)
             if session is None:
@@ -65,7 +84,12 @@ class InterviewService:
 
     def create_from_cv(self, filename: str, data: bytes) -> InterviewSession:
         profile: CandidateProfile = self._parser.parse(filename, data)
-        session = InterviewSession(id=secrets.token_urlsafe(16), profile=profile)
+        session = InterviewSession(
+            id=secrets.token_urlsafe(16),
+            profile=profile,
+            model=self._parser.model_name,
+            prompt_versions={CV_PROMPT_NAME: CV_PROMPT_VERSION},
+        )
         self._repo.add(session)
         logger.info("Interview created: id=%s", session.id)
         return session
@@ -133,8 +157,6 @@ class InterviewService:
     def delete(self, session_id: str) -> None:
         if not self._repo.delete(session_id):
             raise NotFoundError("Interview not found.")
-        with self._locks_guard:
-            self._locks.pop(session_id, None)
         logger.info("Interview deleted: id=%s", session_id)
 
     def purge_older_than(self, cutoff: datetime) -> int:

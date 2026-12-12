@@ -13,7 +13,7 @@ Phase 1 MVP: upload a CV, pick ML Engineer and "CV screening first round", answe
 ```bash
 # Backend (http://127.0.0.1:8000)
 cd backend
-cp .env.example .env        # put GEMINI_API_KEY in .env
+cp .env.example .env        # put GEMINI_API_KEY here (a repo-root .env also works)
 uv sync
 uv run fastapi dev app/main.py
 

@@ -51,6 +51,7 @@ def build_service(
         max_followups_per_topic=settings.max_followups_per_topic,
         time_limit=timedelta(minutes=settings.time_limit_minutes),
         max_total_turns=settings.max_total_turns,
+        max_llm_tokens=settings.max_llm_tokens_per_interview,
     )
     return InterviewService(
         repo=repo or SqliteInterviewRepository(settings.data_dir / "interviews.sqlite3"),

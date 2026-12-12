@@ -9,7 +9,8 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
 class Settings(BaseSettings):
-    model_config = SettingsConfigDict(env_file=".env", extra="ignore")
+    # backend/.env wins over a repo-root .env when both exist.
+    model_config = SettingsConfigDict(env_file=("../.env", ".env"), extra="ignore")
 
     gemini_api_key: str | None = None
     llm_provider: Literal["gemini", "fake"] = "gemini"
@@ -29,6 +30,9 @@ class Settings(BaseSettings):
     max_followups_per_topic: int = Field(default=2, ge=0)
     time_limit_minutes: int = Field(default=15, ge=1)
     max_total_turns: int = Field(default=40, ge=4)
+    # Estimated (chars / 4) prompt tokens across all LLM calls for one interview.
+    max_llm_tokens_per_interview: int = Field(default=400_000, ge=10_000)
+    purge_interval_minutes: int = Field(default=60, ge=1)
 
     log_level: str = "INFO"
 

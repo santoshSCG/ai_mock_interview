@@ -20,11 +20,17 @@ class CvParser:
         self._max_bytes = max_bytes
         self._min_text_chars = min_text_chars
 
+    @property
+    def model_name(self) -> str:
+        return self._llm.model_name
+
     def parse(self, filename: str, data: bytes) -> CandidateProfile:
         if not data:
             raise InvalidInputError("The file is empty.")
         if len(data) > self._max_bytes:
-            raise InvalidInputError("The file is larger than 5 MB.")
+            raise InvalidInputError(
+                f"The file is larger than {self._max_bytes // (1024 * 1024)} MB."
+            )
         fmt = detect_format(filename, data)
         text = extract_text(fmt, data)
         logger.info("Extracted CV text: format=%s chars=%d", fmt.value, len(text))

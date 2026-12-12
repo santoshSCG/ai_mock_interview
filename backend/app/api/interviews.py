@@ -1,6 +1,7 @@
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, File, Request, Response, UploadFile, status
+from starlette.concurrency import run_in_threadpool
 
 from app.models.api import (
     CandidateAnswer,
@@ -40,7 +41,7 @@ Service = Annotated[InterviewService, Depends(get_service)]
 async def _read_limited(upload: UploadFile, limit: int) -> bytes:
     data = await upload.read(limit + 1)
     if len(data) > limit:
-        raise InvalidInputError("The file is too large.")
+        raise InvalidInputError(f"The file is larger than {limit // (1024 * 1024)} MB.")
     return data
 
 
@@ -66,7 +67,8 @@ async def create_interview(
     service: Service, request: Request, cv: Annotated[UploadFile, File()]
 ) -> InterviewCreated:
     data = await _read_limited(cv, request.app.state.settings.max_cv_bytes)
-    session = service.create_from_cv(cv.filename or "", data)
+    # The parser makes a blocking LLM call; keep it off the event loop.
+    session = await run_in_threadpool(service.create_from_cv, cv.filename or "", data)
     return InterviewCreated(
         id=session.id, profile_summary=ProfileSummary.from_profile(session.profile)
     )
@@ -124,7 +126,7 @@ async def transcribe(
     audio: Annotated[UploadFile, File()],
 ) -> Transcription:
     data = await _read_limited(audio, request.app.state.settings.max_audio_bytes)
-    text = service.transcribe(interview_id, data, audio.content_type or "")
+    text = await run_in_threadpool(service.transcribe, interview_id, data, audio.content_type or "")
     return Transcription(text=text)
 
 

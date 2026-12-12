@@ -157,3 +157,43 @@ def test_name_not_sent_to_planner() -> None:
     Orchestrator(llm, LIMITS).start(new_session())
     _, _, plan_user = llm.calls[0]
     assert "Alex Example" not in plan_user
+
+
+def test_advance_into_close_regenerates_closing() -> None:
+    limits = Limits(10, 1, 2, timedelta(minutes=15), 40)
+    turns = [q("Q1"), q("Any questions for me?", advance=True), q("Thanks, goodbye.")]
+    llm = scripted(turns)
+    orch = Orchestrator(llm, limits)
+    session = new_session()
+    session.stage = Stage.CANDIDATE_QUESTIONS
+    orch.start(session)
+    session.stage = Stage.CANDIDATE_QUESTIONS
+    final = orch.answer(session, "No questions.", "typed")
+    assert final.text == "Thanks, goodbye."
+    assert session.state == "completed"
+    assert all(t.text != "Any questions for me?" for t in session.turns)
+    _, _, last_user = llm.calls[-1]
+    assert "must now close" in last_user
+
+
+def test_minimum_questions_hold_stage() -> None:
+    turns = [q("Q1"), q("Q2 skipping ahead", advance=True), q("Q2 more logistics")]
+    llm = scripted(turns)
+    orch = Orchestrator(llm, LIMITS)
+    session = new_session()
+    orch.start(session)
+    session.stage = Stage.LOGISTICS
+    turn = orch.answer(session, "answer", "typed")
+    assert turn.text == "Q2 more logistics"
+    assert session.stage is Stage.LOGISTICS
+    _, _, last_user = llm.calls[-1]
+    assert "Stay in the current stage" in last_user
+
+
+def test_token_budget_forces_close() -> None:
+    limits = Limits(10, 1, 2, timedelta(minutes=15), 40, max_llm_tokens=1)
+    orch = Orchestrator(scripted([q("Q1"), q("Bye")]), limits)
+    session = new_session()
+    orch.start(session)
+    orch.answer(session, "answer", "typed")
+    assert session.state == "completed"

@@ -38,9 +38,9 @@ def test_bad_files_rejected(filename: str, data: bytes) -> None:
 
 
 def test_too_large_rejected() -> None:
-    parser = CvParser(FakeLLM(), max_bytes=10, min_text_chars=1)
-    with pytest.raises(InvalidInputError, match="5 MB"):
-        parser.parse("cv.pdf", b"%PDF-" + b"x" * 20)
+    parser = CvParser(FakeLLM(), max_bytes=1024 * 1024, min_text_chars=1)
+    with pytest.raises(InvalidInputError, match="1 MB"):
+        parser.parse("cv.pdf", b"%PDF-" + b"x" * 1024 * 1024)
 
 
 def test_retries_once_then_errors() -> None:

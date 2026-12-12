@@ -73,6 +73,7 @@ class InterviewSession(BaseModel):
     turns: list[Turn] = Field(default_factory=list)
     main_question_count: int = 0
     current_topic_followups: int = 0
+    llm_tokens_estimate: int = 0
 
     model: str | None = None
     prompt_versions: dict[str, str] = Field(default_factory=dict)

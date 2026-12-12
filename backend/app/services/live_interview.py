@@ -37,7 +37,7 @@ from app.providers.live.base import (
     TurnComplete,
 )
 from app.services.director import PROMPT as DIRECTOR_PROMPT
-from app.services.director import Director, director_message
+from app.services.director import Director, brief_message, director_message
 from app.services.errors import ServiceError
 from app.services.guard import protected_terms_in
 from app.services.interviews import InterviewService
@@ -267,6 +267,8 @@ class LiveInterviewRunner:
                     "timing step=live:connect ms=%d", (time.perf_counter() - started) * 1000
                 )
                 state.first_audio_pending_since = time.perf_counter()
+                if not resumed and self._director is not None and session.director_brief:
+                    await live.send_context(brief_message(session.director_brief))
                 await live.send_text(resume_message(session) if resumed else KICKOFF)
                 await self._pump(session.id, live, client, state)
         except ProviderError as exc:

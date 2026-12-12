@@ -104,4 +104,5 @@ def build_service(
         evaluator=Evaluator(llm),
         stt=stt or build_stt(settings),
         max_audio_bytes=settings.max_audio_bytes,
+        director=Director(llm, limits) if settings.live_director else None,
     )

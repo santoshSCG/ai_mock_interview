@@ -101,12 +101,48 @@ def test_voice_interview_feeds_director_notes_to_the_voice(
         spoken_turn(ws)
         ws.send_text(json.dumps({"type": "text", "text": "Yes."}))
         deadline = time.monotonic() + 3
-        while not fake_live.sessions[0].context and time.monotonic() < deadline:
+
+        def notes() -> list[str]:
+            return [c for c in fake_live.sessions[0].context if "Latest answer" in c]
+
+        while not notes() and time.monotonic() < deadline:
             time.sleep(0.02)
         ws.send_text(json.dumps({"type": "end"}))
-    notes = fake_live.sessions[0].context
-    assert notes and notes[0].startswith("[director]")
-    assert "dig deeper" in notes[0]  # "Yes." is a shallow answer
+    assert notes() and notes()[0].startswith("[director]")
+    assert "dig deeper" in notes()[0]  # "Yes." is a shallow answer
     stored = service.get(interview_id)
     assert stored.director_notes["current topic"].depth == 2
     assert stored.prompt_versions["director"] == "v1"
+
+
+def test_director_prepares_a_brief_with_the_plan_and_opens_with_it(
+    client: TestClient, service: InterviewService, fake_live: FakeLive, cv_pdf: bytes
+) -> None:
+    interview_id = create_configured(client, cv_pdf)
+    with client.websocket_connect(f"/api/interviews/{interview_id}/live", headers=ORIGIN) as ws:
+        spoken_turn(ws)
+        ws.send_text(json.dumps({"type": "end"}))
+    live = fake_live.sessions[0]
+    assert live.context[0].startswith("[director] Your private plan")
+    assert "Serving latency" in live.context[0] and "walk me through" in live.context[0]
+    assert live.received_text[0].startswith("[control] Start the interview")
+    stored = service.get(interview_id)
+    assert stored.director_brief is not None
+    assert stored.prompt_versions["director_brief"] == "v1"
+
+
+def test_new_setup_drops_the_old_brief(
+    client: TestClient, service: InterviewService, cv_pdf: bytes
+) -> None:
+    interview_id = create_configured(client, cv_pdf)
+    service._wait("plan", interview_id)
+    assert service.get(interview_id).director_brief is not None
+    service.configure(
+        interview_id,
+        target_role="ML Engineer",
+        interview_type=InterviewType.CV_SCREENING,
+        job_description="A different job",
+    )
+    service._wait("plan", interview_id)
+    stored = service.get(interview_id)
+    assert stored.director_brief is not None and stored.job_description == "A different job"

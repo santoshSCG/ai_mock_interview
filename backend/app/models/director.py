@@ -38,3 +38,27 @@ class DirectorDecision(BaseModel):
     suggested_question: str = Field(
         description="One natural spoken question the interviewer could ask next"
     )
+
+
+class Priority(BaseModel):
+    topic: str = Field(description="Plan topic label")
+    why: str = Field(description="Why this matters for the target role")
+    find_out: str = Field(description="What the interviewer must learn to call it evidenced")
+
+
+class DirectorBrief(BaseModel):
+    """The director's opening instructions, prepared with the plan before the call."""
+
+    rapport_hook: str = Field(
+        description="A neutral, non-protected CV detail for a sentence of small talk, or empty"
+    )
+    opening: str = Field(description="How to open: tone and framing, one or two sentences")
+    first_question: str = Field(description="The first interview question, as spoken")
+    priorities: list[Priority] = Field(
+        min_length=1, max_length=6, description="Topics in order of importance for this role"
+    )
+    watch_for: list[str] = Field(
+        default_factory=list,
+        max_length=5,
+        description="CV claims that need evidence, or possible inconsistencies, to listen for",
+    )

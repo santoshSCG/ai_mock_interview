@@ -4,7 +4,7 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
-from app.models.director import TopicNote
+from app.models.director import DirectorBrief, TopicNote
 from app.models.profile import CandidateProfile
 from app.models.report import FeedbackReport
 
@@ -82,6 +82,7 @@ class InterviewSession(BaseModel):
     guard_interventions: int = 0
     # Director agent notebook, keyed by topic (ADR 0003). Deleted with the session.
     director_notes: dict[str, TopicNote] = Field(default_factory=dict)
+    director_brief: DirectorBrief | None = None
 
     model: str | None = None
     prompt_versions: dict[str, str] = Field(default_factory=dict)

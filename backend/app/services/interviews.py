@@ -26,6 +26,7 @@ from app.providers.stt.base import SpeechToText
 from app.services.cv_parser import PROMPT_NAME as CV_PROMPT_NAME
 from app.services.cv_parser import PROMPT_VERSION as CV_PROMPT_VERSION
 from app.services.cv_parser import CvParser
+from app.services.director import BRIEF_PROMPT, Director
 from app.services.errors import ConflictError, InvalidInputError, NotFoundError, UpstreamError
 from app.services.evaluator import Evaluator
 from app.services.orchestrator import PLAN_PROMPT, Orchestrator
@@ -62,7 +63,9 @@ class InterviewService:
         *,
         max_audio_bytes: int,
         background: ThreadPoolExecutor | None = None,
+        director: Director | None = None,
     ) -> None:
+        self._director = director
         self._repo = repo
         self._parser = parser
         self._orchestrator = orchestrator
@@ -130,6 +133,20 @@ class InterviewService:
             if session.state == "created" and not session.plan and same_setup:
                 session.plan = topics
                 session.llm_tokens_estimate += tokens
+            planned = session.model_copy(deep=True) if session.plan is topics else None
+        if self._director is not None and planned is not None:
+            self._prepare_brief(session_id, planned)
+
+    def _prepare_brief(self, session_id: str, planned: InterviewSession) -> None:
+        """The director reads the CV and plan and writes the opening brief (ADR 0003)."""
+        director = self._director
+        assert director is not None
+        with timed("background:brief"):
+            brief, tokens = director.brief(planned)
+        with self._locked(session_id) as session:
+            if session.state in ("created", "in_progress") and session.plan == planned.plan:
+                session.director_brief = brief
+                session.llm_tokens_estimate += tokens
 
     def _prepare_report(self, session_id: str) -> None:
         snapshot = self.get(session_id)
@@ -193,6 +210,7 @@ class InterviewService:
             session.interview_type = interview_type
             session.job_description = (job_description or "").strip() or None
             session.plan = []  # Any earlier plan was for a different setup.
+            session.director_brief = None
         self._submit("plan", session_id, lambda: self._prepare_plan(session_id))
         return session
 
@@ -242,6 +260,8 @@ class InterviewService:
                 session.stage = Stage.INTRO
                 session.model = model
                 session.prompt_versions.update({PLAN_PROMPT[0]: PLAN_PROMPT[1], **prompt_versions})
+                if session.director_brief is not None:
+                    session.prompt_versions[BRIEF_PROMPT[0]] = BRIEF_PROMPT[1]
             return session, False
         except BaseException:
             self.release_live(session_id)

@@ -8,7 +8,7 @@ The bridge feeds its decision to the Live voice as private context. Limits stay 
 import json
 from dataclasses import dataclass
 
-from app.models.director import DirectorDecision
+from app.models.director import DirectorBrief, DirectorDecision
 from app.models.interview import InterviewSession, utcnow
 from app.prompts import load_prompt
 from app.providers.llm.base import LLMProvider
@@ -16,6 +16,7 @@ from app.services.orchestrator import Limits, estimate_tokens
 from app.services.structured import generate_validated
 
 PROMPT = ("director", "v1")
+BRIEF_PROMPT = ("director_brief", "v1")
 
 
 @dataclass(frozen=True)
@@ -42,6 +43,27 @@ class Director:
             main_questions_left=max(limits.max_main_questions - session.main_question_count, 0),
             minutes_left=max(limits.time_limit.total_seconds() - elapsed, 0) / 60,
         )
+
+    def brief(self, session: InterviewSession) -> tuple[DirectorBrief, int]:
+        """Prepare the opening brief from the CV and plan, before the call."""
+        system = load_prompt(*BRIEF_PROMPT)
+        parts = [
+            f"Target role: {session.target_role}",
+            f"<cv_profile>\n{session.profile.model_dump_json(exclude={'name'})}\n</cv_profile>",
+            f"<plan>\n{json.dumps([t.model_dump(mode='json') for t in session.plan])}\n</plan>",
+        ]
+        if session.job_description:
+            parts.append(f"<job_description>\n{session.job_description}\n</job_description>")
+        user = "\n\n".join(parts)
+        brief = generate_validated(
+            self._llm,
+            system=system,
+            user=user,
+            schema=DirectorBrief,
+            purpose="Director brief",
+            fast=True,
+        )
+        return brief, estimate_tokens(system, user)
 
     def decide(
         self, session: InterviewSession, answer_in_progress: str | None
@@ -79,6 +101,9 @@ class Director:
             f"Minutes left: {budget.minutes_left:.1f}",
             f"<cv_profile>\n{session.profile.model_dump_json(exclude={'name'})}\n</cv_profile>",
             f"<plan>\n{json.dumps([t.model_dump(mode='json') for t in session.plan])}\n</plan>",
+            "<brief>\n"
+            + (session.director_brief.model_dump_json() if session.director_brief else "none")
+            + "\n</brief>",
             "<notebook>\n"
             + json.dumps([n.model_dump() for n in session.director_notes.values()])
             + "\n</notebook>",
@@ -136,4 +161,22 @@ def director_message(decision: DirectorDecision) -> str:
         "If you have already asked your next question, use this for the one after. "
         "Wait until the candidate has finished speaking."
     )
+    return "\n".join(lines)
+
+
+def brief_message(brief: DirectorBrief) -> str:
+    """The opening instructions the Live voice receives before its first turn."""
+    lines = [
+        "[director] Your private plan for this interview. Do not read it out or mention it.",
+        f"Opening: {brief.opening}",
+    ]
+    if brief.rapport_hook.strip():
+        lines.append(f"For a sentence of small talk you could mention: {brief.rapport_hook}")
+    lines.append(f'First question, in your own words: "{brief.first_question}"')
+    lines.append("What matters most, in order:")
+    lines += [
+        f"{i}. {p.topic}: {p.why} Find out: {p.find_out}" for i, p in enumerate(brief.priorities, 1)
+    ]
+    if brief.watch_for:
+        lines.append("Listen for: " + "; ".join(brief.watch_for))
     return "\n".join(lines)

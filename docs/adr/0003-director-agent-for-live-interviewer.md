@@ -23,7 +23,8 @@ Santosh chose option 1.
 4. The voice prompt (`live_interviewer_v5.md`) is short: who the interviewer is, how to sound, the hard rules, and "follow your director notes in your own words". The long rule list moves into the director's reasoning.
 5. Limits stay in code. The bridge rewrites a `probe_deeper` or `clarify` move to `move_on` when the topic has no follow-ups left, and to `wrap_up` when the question cap or time is reached. `log_question` keeps counting what was actually asked. The protected-characteristics guard is unchanged.
 6. The notebook is stored on the session (`director_notes`), so it is deleted with the session and the evaluator can use it later. It is never logged above DEBUG.
-7. `LIVE_DIRECTOR=false` turns the director off (falls back to the v4 behaviour), for cost control or if the Live API rejects mid-session context.
+7. Opening brief (added 2026-12-12 on Santosh's request): when setup is saved, the background job that writes the plan also asks the director for a brief (`DirectorBrief`, prompt `director_brief_v1.md`): how to open, a neutral rapport hook from the CV, the first question, the plan topics ranked by importance with what must be found out for each, and claims to listen for. It is stored on the session and sent to the voice as context just before the kickoff, so the director controls how the interview begins. Later decisions see the brief too. If the brief is not ready, the call starts without it rather than waiting.
+8. `LIVE_DIRECTOR=false` turns the director off (falls back to the v4 behaviour), for cost control or if the Live API rejects mid-session context.
 
 ## Consequences
 

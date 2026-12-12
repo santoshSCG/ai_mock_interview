@@ -10,7 +10,7 @@ from typing import Any, TypeVar
 
 from pydantic import BaseModel
 
-from app.models.director import DirectorDecision, TopicNote
+from app.models.director import DirectorBrief, DirectorDecision, Priority, TopicNote
 from app.models.interview import InterviewPlan, PlannedTopic, Stage
 from app.models.profile import CandidateProfile, Project, Role
 from app.models.report import EvaluationDraft
@@ -29,6 +29,7 @@ class FakeLLM:
             InterviewerTurn: _fake_turn,
             EvaluationDraft: _fake_evaluation,
             DirectorDecision: _fake_director,
+            DirectorBrief: _fake_brief,
         }
         if handlers:
             self._handlers.update(handlers)
@@ -173,4 +174,20 @@ def _fake_director(_system: str, user: str) -> DirectorDecision:
         next_move="probe_deeper" if shallow else "move_on",
         focus="What they personally did" if shallow else "Next plan topic",
         suggested_question="What was your part in that, specifically?",
+    )
+
+
+def _fake_brief(_system: str, _user: str) -> DirectorBrief:
+    return DirectorBrief(
+        rapport_hook="The churn model project",
+        opening="Relaxed and businesslike; keep the intro short.",
+        first_question="Can you walk me through how you got into ML engineering?",
+        priorities=[
+            Priority(
+                topic="Serving latency",
+                why="Core to the role",
+                find_out="How they cut latency by 40% and their own part",
+            )
+        ],
+        watch_for=["The 40% latency claim"],
     )

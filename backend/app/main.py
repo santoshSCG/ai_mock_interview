@@ -59,6 +59,7 @@ def create_app(
             yield
         finally:
             task.cancel()
+            app.state.service.shutdown()
             with contextlib.suppress(asyncio.CancelledError):
                 await task
 

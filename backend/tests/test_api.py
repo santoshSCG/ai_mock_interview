@@ -2,7 +2,8 @@ from datetime import timedelta
 
 from fastapi.testclient import TestClient
 
-from app.models.interview import utcnow
+from app.models.interview import InterviewPlan, utcnow
+from app.providers.llm.fake import FakeLLM
 from app.providers.stt.fake import FakeSTT
 from app.services.interviews import InterviewService
 from tests.conftest import CVS, create_configured
@@ -135,3 +136,45 @@ def test_session_records_cv_prompt_version(service: InterviewService, cv_pdf: by
     session = service.create_from_cv("cv.pdf", cv_pdf)
     assert session.prompt_versions == {"cv_parser": "v1"}
     assert session.model == "fake-llm"
+
+
+def test_plan_is_prepared_during_setup(
+    client: TestClient, service: InterviewService, fake_llm: FakeLLM, cv_pdf: bytes
+) -> None:
+    interview_id = create_configured(client, cv_pdf)
+    service._wait("plan", interview_id)
+    assert service.get(interview_id).plan
+    client.post(f"/api/interviews/{interview_id}/start")
+    plan_calls = [c for c in fake_llm.calls if c[0] is InterviewPlan]
+    assert len(plan_calls) == 1
+
+
+def test_changing_setup_discards_prepared_plan(
+    client: TestClient, service: InterviewService, fake_llm: FakeLLM, cv_pdf: bytes
+) -> None:
+    interview_id = create_configured(client, cv_pdf)
+    service._wait("plan", interview_id)
+    client.patch(
+        f"/api/interviews/{interview_id}",
+        json={
+            "target_role": "ml_engineer",
+            "interview_type": "cv_screening",
+            "job_description": "Serving LLMs at scale",
+        },
+    )
+    client.post(f"/api/interviews/{interview_id}/start")
+    plan_calls = [c for c in fake_llm.calls if c[0] is InterviewPlan]
+    assert len(plan_calls) == 2
+    assert "Serving LLMs at scale" in plan_calls[-1][2]
+
+
+def test_report_is_prepared_when_interview_completes(
+    client: TestClient, service: InterviewService, cv_pdf: bytes
+) -> None:
+    interview_id = create_configured(client, cv_pdf)
+    client.post(f"/api/interviews/{interview_id}/start")
+    client.post(f"/api/interviews/{interview_id}/turns", json={"text": "My only answer."})
+    client.post(f"/api/interviews/{interview_id}/end")
+    service._wait("report", interview_id)
+    assert service.get(interview_id).report is not None
+    assert client.get(f"/api/interviews/{interview_id}").json()["has_report"] is True

@@ -13,6 +13,7 @@ from app.models.interview import (
     STAGE_ORDER,
     InterviewPlan,
     InterviewSession,
+    PlannedTopic,
     Stage,
     Turn,
     utcnow,
@@ -48,13 +49,15 @@ class Orchestrator:
     def limits(self) -> Limits:
         return self._limits
 
-    def start(self, session: InterviewSession) -> Turn:
-        if session.state != "created":
-            raise ConflictError("This interview has already started.")
+    def make_plan(self, session: InterviewSession) -> tuple[list[PlannedTopic], int]:
+        """Generate the interview plan without changing the session.
+
+        Returns the topics and the estimated prompt tokens spent. Safe to call in the
+        background before the interview starts.
+        """
         if not session.target_role or not session.interview_type:
             raise ConflictError("Choose a target role and interview type first.")
         plan_system, plan_user = load_prompt(*PLAN_PROMPT), self._plan_context(session)
-        session.llm_tokens_estimate += _estimate_tokens(plan_system, plan_user)
         plan = generate_validated(
             self._llm,
             system=plan_system,
@@ -63,7 +66,18 @@ class Orchestrator:
             validate=_validate_plan,
             purpose="Interview planning",
         )
-        session.plan = plan.topics
+        return plan.topics, _estimate_tokens(plan_system, plan_user)
+
+    def start(self, session: InterviewSession) -> Turn:
+        """Begin the interview. Reuses a plan prepared in the background if present."""
+        if session.state != "created":
+            raise ConflictError("This interview has already started.")
+        if not session.target_role or not session.interview_type:
+            raise ConflictError("Choose a target role and interview type first.")
+        if not session.plan:
+            topics, tokens = self.make_plan(session)
+            session.plan = topics
+            session.llm_tokens_estimate += tokens
         session.state = "in_progress"
         session.started_at = utcnow()
         session.stage = Stage.INTRO

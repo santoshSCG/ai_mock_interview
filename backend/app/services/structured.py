@@ -8,6 +8,7 @@ from pydantic import BaseModel
 from app.providers.errors import ProviderError, StructuredOutputError
 from app.providers.llm.base import LLMProvider
 from app.services.errors import UpstreamError
+from app.services.timing import timed
 
 logger = logging.getLogger(__name__)
 
@@ -30,7 +31,10 @@ def generate_validated[T: BaseModel](
     prompt = user
     for attempt in (1, 2):
         try:
-            result = llm.generate_structured(system=system, user=prompt, schema=schema, fast=fast)
+            with timed(f"llm:{purpose}:attempt{attempt}"):
+                result = llm.generate_structured(
+                    system=system, user=prompt, schema=schema, fast=fast
+                )
         except StructuredOutputError as exc:
             problems = [f"Response did not match the schema: {exc}"]
         except ProviderError as exc:

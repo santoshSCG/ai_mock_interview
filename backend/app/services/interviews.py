@@ -1,14 +1,20 @@
-"""Application service: ties storage, parser, orchestrator, evaluator and STT together.
+"""Application service: ties storage, parser, orchestrator, evaluator, STT and TTS together.
 
 The raw CV file is not stored; only the parsed profile is kept (store the minimum).
-Raw audio is never stored.
+Raw audio (candidate or interviewer) is never stored.
+
+Latency (ADR 0002): the interview plan is prepared in the background when setup is saved,
+and the report as soon as the interview completes. Background jobs run outside the
+session lock and write their result back under it only if the session still wants it.
 """
 
 import logging
 import secrets
 import threading
 import weakref
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
+from concurrent.futures import Future, ThreadPoolExecutor
+from concurrent.futures import TimeoutError as FutureTimeout
 from contextlib import contextmanager
 from datetime import datetime
 
@@ -23,9 +29,12 @@ from app.services.cv_parser import CvParser
 from app.services.errors import ConflictError, InvalidInputError, NotFoundError, UpstreamError
 from app.services.evaluator import Evaluator
 from app.services.orchestrator import Orchestrator
+from app.services.timing import timed
 from app.storage.base import InterviewRepository
 
 ALLOWED_AUDIO_TYPES = {"audio/webm", "audio/ogg", "audio/mp4", "audio/mpeg", "audio/wav"}
+# How long a request waits for a background job before doing the work itself.
+BACKGROUND_WAIT_SECONDS = 60.0
 logger = logging.getLogger(__name__)
 
 
@@ -52,6 +61,7 @@ class InterviewService:
         stt: SpeechToText,
         *,
         max_audio_bytes: int,
+        background: ThreadPoolExecutor | None = None,
     ) -> None:
         self._repo = repo
         self._parser = parser
@@ -59,6 +69,11 @@ class InterviewService:
         self._evaluator = evaluator
         self._stt = stt
         self._max_audio_bytes = max_audio_bytes
+        self._background = background or ThreadPoolExecutor(
+            max_workers=4, thread_name_prefix="background"
+        )
+        self._jobs: dict[tuple[str, str], Future[None]] = {}
+        self._jobs_guard = threading.Lock()
         # Weak values: a lock lives only while some request holds it.
         self._locks: weakref.WeakValueDictionary[str, _Lock] = weakref.WeakValueDictionary()
         self._locks_guard = threading.Lock()
@@ -66,6 +81,68 @@ class InterviewService:
     @property
     def orchestrator(self) -> Orchestrator:
         return self._orchestrator
+
+    def shutdown(self) -> None:
+        self._background.shutdown(wait=False, cancel_futures=True)
+
+    # background jobs
+
+    def _submit(self, kind: str, session_id: str, job: Callable[[], None]) -> None:
+        def run() -> None:
+            try:
+                job()
+            except NotFoundError:
+                pass  # Deleted meanwhile.
+            except Exception:
+                # The foreground request will redo the work and surface any error.
+                logger.warning("Background %s failed: id=%s", kind, session_id, exc_info=True)
+
+        with self._jobs_guard:
+            self._jobs[(kind, session_id)] = self._background.submit(run)
+
+    def _wait(self, kind: str, session_id: str) -> None:
+        with self._jobs_guard:
+            future = self._jobs.get((kind, session_id))
+        if future is None:
+            return
+        try:
+            future.result(timeout=BACKGROUND_WAIT_SECONDS)
+        except FutureTimeout:
+            logger.warning("Background %s still running: id=%s", kind, session_id)
+        finally:
+            with self._jobs_guard:
+                if self._jobs.get((kind, session_id)) is future and future.done():
+                    del self._jobs[(kind, session_id)]
+
+    def _prepare_plan(self, session_id: str) -> None:
+        snapshot = self.get(session_id)
+        if snapshot.state != "created" or snapshot.plan:
+            return
+        with timed("background:plan"):
+            topics, tokens = self._orchestrator.make_plan(snapshot)
+        with self._locked(session_id) as session:
+            same_setup = (
+                session.target_role == snapshot.target_role
+                and session.interview_type == snapshot.interview_type
+                and session.job_description == snapshot.job_description
+            )
+            if session.state == "created" and not session.plan and same_setup:
+                session.plan = topics
+                session.llm_tokens_estimate += tokens
+
+    def _prepare_report(self, session_id: str) -> None:
+        snapshot = self.get(session_id)
+        if snapshot.state != "completed" or snapshot.report is not None:
+            return
+        with timed("background:report"):
+            report = self._evaluator.evaluate(snapshot)
+        with self._locked(session_id) as session:
+            if session.report is None and len(session.turns) == len(snapshot.turns):
+                session.report = report
+
+    def _after_turn(self, session: InterviewSession) -> None:
+        if session.state == "completed" and session.report is None:
+            self._submit("report", session.id, lambda: self._prepare_report(session.id))
 
     @contextmanager
     def _locked(self, session_id: str) -> Iterator[InterviewSession]:
@@ -114,21 +191,26 @@ class InterviewService:
             session.target_role = target_role.strip()
             session.interview_type = interview_type
             session.job_description = (job_description or "").strip() or None
+            session.plan = []  # Any earlier plan was for a different setup.
+        self._submit("plan", session_id, lambda: self._prepare_plan(session_id))
         return session
 
     def start(self, session_id: str) -> tuple[InterviewSession, Turn]:
-        with self._locked(session_id) as session:
+        self._wait("plan", session_id)
+        with timed("start"), self._locked(session_id) as session:
             turn = self._orchestrator.start(session)
         return session, turn
 
     def answer(self, session_id: str, text: str, source: str) -> tuple[InterviewSession, Turn]:
-        with self._locked(session_id) as session:
+        with timed("answer"), self._locked(session_id) as session:
             turn = self._orchestrator.answer(session, text, source)
+        self._after_turn(session)
         return session, turn
 
     def end(self, session_id: str) -> InterviewSession:
         with self._locked(session_id) as session:
             self._orchestrator.end_early(session)
+        self._after_turn(session)
         return session
 
     def transcribe(self, session_id: str, audio: bytes, mime_type: str) -> str:
@@ -143,11 +225,13 @@ class InterviewService:
         if len(audio) > self._max_audio_bytes:
             raise InvalidInputError("The recording is too long.")
         try:
-            return self._stt.transcribe(audio, base_type)
+            with timed("stt"):
+                return self._stt.transcribe(audio, base_type)
         except ProviderError as exc:
             raise UpstreamError(f"Transcription: {exc}") from exc
 
     def report(self, session_id: str) -> FeedbackReport:
+        self._wait("report", session_id)
         with self._locked(session_id) as session:
             if session.report is None:
                 session.report = self._evaluator.evaluate(session)

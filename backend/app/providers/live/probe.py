@@ -81,6 +81,7 @@ async def run_variant(
     then_speak: bool = False,
     scheduling: types.FunctionResponseScheduling = types.FunctionResponseScheduling.WHEN_IDLE,
     stream_end: bool = False,
+    manual_activity: bool = False,
     turns_needed: int = 1,
 ) -> None:
     print(f"\n=== {name} ===", flush=True)
@@ -123,6 +124,8 @@ async def run_variant(
                     return
                 await asyncio.sleep(6)
                 pcm = ANSWER.read_bytes()
+                if manual_activity:
+                    await session.send_realtime_input(activity_start=types.ActivityStart())
                 print(
                     f"{ms()}  sending {len(pcm) / 32000:.1f}s of answer audio + 2s silence",
                     flush=True,
@@ -132,7 +135,9 @@ async def run_variant(
                         audio=types.Blob(data=pcm[i : i + 3200], mime_type="audio/pcm;rate=16000")
                     )
                     await asyncio.sleep(0.1)
-                if stream_end:
+                if manual_activity:
+                    await session.send_realtime_input(activity_end=types.ActivityEnd())
+                elif stream_end:
                     await session.send_realtime_input(audio_stream_end=True)
                 else:
                     for _ in range(20):
@@ -196,52 +201,50 @@ async def main() -> None:
     when_idle = types.FunctionResponseScheduling.WHEN_IDLE
     interrupt = types.FunctionResponseScheduling.INTERRUPT
 
+    manual = minimal.model_copy(
+        update={
+            "realtime_input_config": types.RealtimeInputConfig(
+                automatic_activity_detection=types.AutomaticActivityDetection(disabled=True)
+            )
+        }
+    )
+    sensitive = minimal.model_copy(
+        update={
+            "realtime_input_config": types.RealtimeInputConfig(
+                automatic_activity_detection=types.AutomaticActivityDetection(
+                    start_of_speech_sensitivity=types.StartSensitivity.START_SENSITIVITY_HIGH,
+                    end_of_speech_sensitivity=types.EndSensitivity.END_SENSITIVITY_HIGH,
+                )
+            )
+        }
+    )
     await run_variant(
         client,
         model,
-        "A tools, tool result WHEN_IDLE (should speak)",
-        app_config,
-        realtime_text(PROMPT),
-        scheduling=when_idle,
+        "F VAD off, manual activity start/end around the answer",
+        manual,
+        client_content(PROMPT),
+        then_speak=True,
+        manual_activity=True,
         turns_needed=2,
     )
     await run_variant(
         client,
         model,
-        "B tools, tool result INTERRUPT (should speak)",
-        app_config,
+        "G VAD high sensitivity, answer + silence",
+        sensitive,
         realtime_text(PROMPT),
-        scheduling=interrupt,
+        then_speak=True,
         turns_needed=2,
     )
     await run_variant(
         client,
         model,
-        "C no tools, spoken answer + 2 s silence",
+        "H no tools, client_content kickoff, then answer + silence",
         minimal,
-        realtime_text(PROMPT),
+        client_content(PROMPT),
         then_speak=True,
         turns_needed=2,
-    )
-    await run_variant(
-        client,
-        model,
-        "D no tools, spoken answer + audio_stream_end",
-        minimal,
-        realtime_text(PROMPT),
-        then_speak=True,
-        stream_end=True,
-        turns_needed=2,
-    )
-    await run_variant(
-        client,
-        model,
-        "E app config, WHEN_IDLE, spoken answer (full app path)",
-        app_config,
-        realtime_text(PROMPT),
-        then_speak=True,
-        scheduling=when_idle,
-        turns_needed=4,
     )
 
 

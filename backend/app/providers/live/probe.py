@@ -17,9 +17,6 @@ from google.genai import types
 from google.genai import version as genai_version
 
 from app.config import Settings
-from app.providers.live.base import LiveSetup
-from app.providers.live.gemini import GeminiLive
-from app.services.live_interview import TOOLS
 
 ANSWER = Path(__file__).resolve().parents[3] / "tests" / "fixtures" / "audio" / "answer_16k.pcm"
 PROMPT = "Say hello in one short sentence and ask me my name."
@@ -190,17 +187,6 @@ async def main() -> None:
         input_audio_transcription=types.AudioTranscriptionConfig(),
         output_audio_transcription=types.AudioTranscriptionConfig(),
     )
-    app_config = GeminiLive(
-        api_key=settings.gemini_api_key,
-        model=model,
-        voice=settings.live_voice,
-        silence_ms=settings.live_silence_ms,
-    )._config(
-        LiveSetup(system_instruction="You are a friendly screening interviewer.", tools=TOOLS)
-    )
-    when_idle = types.FunctionResponseScheduling.WHEN_IDLE
-    interrupt = types.FunctionResponseScheduling.INTERRUPT
-
     manual = minimal.model_copy(
         update={
             "realtime_input_config": types.RealtimeInputConfig(

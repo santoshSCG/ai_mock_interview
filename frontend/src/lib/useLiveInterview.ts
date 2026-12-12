@@ -104,12 +104,23 @@ export function useLiveInterview(id: string) {
       setStatus("error");
       return;
     }
-    const player = new PcmPlayer();
-    await player.resume();
-    const capture = new AudioContext({ sampleRate: INPUT_SAMPLE_RATE });
-    await capture.audioWorklet.addModule("/worklets/pcm-capture.js");
-    const node = new AudioWorkletNode(capture, "pcm-capture");
-    capture.createMediaStreamSource(stream).connect(node);
+    let player: PcmPlayer;
+    let capture: AudioContext;
+    let node: AudioWorkletNode;
+    try {
+      player = new PcmPlayer();
+      await player.resume();
+      // The browser resamples the mic to 16 kHz (Chrome, Edge, Safari; Firefox refuses).
+      capture = new AudioContext({ sampleRate: INPUT_SAMPLE_RATE });
+      await capture.audioWorklet.addModule("/worklets/pcm-capture.js");
+      node = new AudioWorkletNode(capture, "pcm-capture");
+      capture.createMediaStreamSource(stream).connect(node);
+    } catch {
+      stream.getTracks().forEach((t) => t.stop());
+      setError("This browser cannot run the voice interview. Use Chrome, or switch to text mode.");
+      setStatus("error");
+      return;
+    }
 
     const ws = new WebSocket(liveUrl(id));
     ws.binaryType = "arraybuffer";

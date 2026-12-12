@@ -28,7 +28,7 @@ from app.services.cv_parser import PROMPT_VERSION as CV_PROMPT_VERSION
 from app.services.cv_parser import CvParser
 from app.services.errors import ConflictError, InvalidInputError, NotFoundError, UpstreamError
 from app.services.evaluator import Evaluator
-from app.services.orchestrator import Orchestrator
+from app.services.orchestrator import PLAN_PROMPT, Orchestrator
 from app.services.timing import timed
 from app.storage.base import InterviewRepository
 
@@ -242,7 +242,7 @@ class InterviewService:
                 session.stage = Stage.INTRO
                 session.model = model
                 session.prompt_versions.update(
-                    {"interview_plan": "v1", "live_interviewer": prompt_version}
+                    {PLAN_PROMPT[0]: PLAN_PROMPT[1], "live_interviewer": prompt_version}
                 )
             return session, False
         except BaseException:

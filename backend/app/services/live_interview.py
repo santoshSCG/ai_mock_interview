@@ -19,7 +19,7 @@ import time
 from collections.abc import AsyncIterator
 from dataclasses import dataclass
 from datetime import timedelta
-from typing import Any, Protocol
+from typing import Any, Literal, Protocol
 
 from app.models.interview import InterviewSession, Stage, Turn, utcnow
 from app.prompts import load_prompt
@@ -346,15 +346,13 @@ class LiveInterviewRunner:
         self,
         session_id: str,
         client: ClientChannel,
-        speaker: str,
+        speaker: Literal["interviewer", "candidate"],
         text: str,
         state: _TurnState,
         *,
-        source: str,
+        source: Literal["typed", "voice", "generated"],
     ) -> None:
-        topic, is_followup = (
-            (state.topic, state.is_followup) if speaker == "interviewer" else (None, False)
-        )
+        interviewer = speaker == "interviewer"
 
         def append(session: InterviewSession) -> None:
             last_topic = next(
@@ -362,14 +360,12 @@ class LiveInterviewRunner:
             )
             session.turns.append(
                 Turn(
-                    speaker="interviewer" if speaker == "interviewer" else "candidate",
+                    speaker=speaker,
                     text=text,
                     stage=session.stage,
-                    topic=topic if speaker == "interviewer" else last_topic,
-                    is_followup=is_followup,
-                    source="generated"
-                    if source == "generated"
-                    else ("voice" if source == "voice" else "typed"),
+                    topic=state.topic if interviewer else last_topic,
+                    is_followup=state.is_followup if interviewer else False,
+                    source=source,
                 )
             )
 

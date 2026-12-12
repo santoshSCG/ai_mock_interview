@@ -179,15 +179,16 @@ class GeminiLiveSession:
                 return
             go_away = False
             try:
+                # receive() yields one model turn; the outer loop asks for the next one.
                 async for message in session.receive():
                     if message.session_resumption_update:
                         update = message.session_resumption_update
                         if update.resumable and update.new_handle:
                             self._handle = update.new_handle
                     if message.go_away is not None:
+                        # Let the current turn finish, then move to a new connection.
                         logger.info("Gemini Live goAway: time_left=%s", message.go_away.time_left)
                         go_away = True
-                        break
                     for event in _to_events(message):
                         yield event
             except genai_errors.APIError as exc:

@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import { ErrorBanner, errorText } from "@/components/ErrorBanner";
@@ -19,6 +20,7 @@ export function InterviewChat({ id }: { id: string }) {
   const [error, setError] = useState<string | null>(null);
   const [confirmEnd, setConfirmEnd] = useState(false);
   const startedRef = useRef(false);
+  const router = useRouter();
   const bottomRef = useRef<HTMLDivElement>(null);
 
   const applyMessage = useCallback((msg: InterviewerMessage) => {
@@ -44,6 +46,10 @@ export function InterviewChat({ id }: { id: string }) {
     (async () => {
       try {
         const view = await api.get(id);
+        if (view.mode === "live" && view.state !== "completed") {
+          router.replace(`/interview/${id}/live`);
+          return;
+        }
         setTurns(view.turns);
         setProgress({ count: view.main_question_count, max: view.max_main_questions });
         setFinished(view.state === "completed");
@@ -57,7 +63,7 @@ export function InterviewChat({ id }: { id: string }) {
         setBusy(null);
       }
     })();
-  }, [id, applyMessage]);
+  }, [id, applyMessage, router]);
 
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: "smooth" });

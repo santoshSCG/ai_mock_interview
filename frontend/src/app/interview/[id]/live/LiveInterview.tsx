@@ -70,13 +70,15 @@ export function LiveInterview({ id }: { id: string }) {
           >
             {status === "error" ? "Rejoin" : "Join interview"}
           </button>
-          <p className="text-sm text-slate-600">
-            Prefer text?{" "}
-            <Link href={`/interview/${id}`} className="text-indigo-700 underline">
-              Use the text chat instead
-            </Link>{" "}
-            (only before the voice interview starts).
-          </p>
+          {status === "idle" && (
+            <p className="text-sm text-slate-600">
+              Prefer text?{" "}
+              <Link href={`/interview/${id}`} className="text-indigo-700 underline">
+                Use the text chat instead
+              </Link>
+              .
+            </p>
+          )}
         </div>
       )}
       {status === "connecting" && <p className="text-sm text-slate-500">Connecting</p>}

@@ -89,7 +89,7 @@ def test_voice_interview_end_to_end(
     sources = [t.source for t in session.turns if t.speaker == "candidate"]
     assert sources == ["voice", "typed"]
     assert session.main_question_count == 3
-    assert session.prompt_versions["live_interviewer"] == "v2"
+    assert session.prompt_versions["live_interviewer"] == "v3"
     assert "[candidate typed] A typed answer about MLflow." in fake_live.sessions[0].received_text
     setup = fake_live.setups[0]
     assert "Machine Learning Engineer" in setup.system_instruction

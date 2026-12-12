@@ -76,15 +76,16 @@ def test_live_api_voice_turns() -> None:
             elif isinstance(event, ToolCall):
                 tools.append(event.name)
                 await session.send_tool_result(event, {"ok": True, "main_questions_left": 5})
-            elif isinstance(event, TurnComplete) and said:
+            elif isinstance(event, TurnComplete):
                 break
         return first_audio, said, heard, tools
 
     async def run() -> None:
         async with provider.connect(setup) as session:
             first, said, _, tools = await turn(session, lambda: session.send_text(KICKOFF))
-            print(f"\nkickoff first_audio_ms={first:.0f} tools={tools} said={said!r}")
-            assert first is not None and said
+            print(f"\nkickoff first_audio_ms={first} tools={tools} said={said!r}")
+            assert first is not None, "no audio in the first turn"
+            assert said, "audio arrived but no output transcription"
 
             async def speak() -> None:
                 for i in range(0, len(pcm), 3200):

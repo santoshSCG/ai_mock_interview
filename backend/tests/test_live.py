@@ -1,6 +1,7 @@
 """Live tests against the real Gemini API. Run with: RUN_LIVE=1 uv run pytest -m live"""
 
 import os
+import time
 
 import pytest
 
@@ -29,3 +30,78 @@ def test_live_transcription_webm() -> None:
     stt = build_stt(Settings(stt_provider="gemini"))
     text = stt.transcribe(clip.read_bytes(), "audio/webm").lower()
     assert "forty percent" in text or "40" in text
+
+
+def test_live_api_voice_turns() -> None:
+    """Gemini Live: greeting with log_question, then a spoken answer and a reply.
+
+    Prints latencies; run with: RUN_LIVE=1 uv run pytest -m live -k live_api -s
+    """
+    import asyncio
+
+    from app.deps import build_live
+    from app.providers.live.base import (
+        AudioOut,
+        CandidateText,
+        InterviewerText,
+        LiveSetup,
+        ToolCall,
+        TurnComplete,
+    )
+    from app.services.live_interview import KICKOFF, TOOLS
+
+    provider = build_live(Settings(live_provider="gemini"))
+    assert provider is not None
+    pcm = (CVS.parent / "audio" / "answer_16k.pcm").read_bytes()
+    setup = LiveSetup(
+        system_instruction=(
+            "You are a screening interviewer for an ML Engineer role. Ask one short question "
+            "at a time and call log_question whenever you ask one."
+        ),
+        tools=TOOLS,
+    )
+
+    async def turn(session, send):  # type: ignore[no-untyped-def]
+        start = time.perf_counter()
+        await send()
+        first_audio = None
+        said, heard, tools = "", "", []
+        async for event in session.events():
+            if isinstance(event, AudioOut) and first_audio is None:
+                first_audio = (time.perf_counter() - start) * 1000
+            elif isinstance(event, InterviewerText):
+                said += event.text
+            elif isinstance(event, CandidateText):
+                heard += event.text
+            elif isinstance(event, ToolCall):
+                tools.append(event.name)
+                await session.send_tool_result(event, {"ok": True, "main_questions_left": 5})
+            elif isinstance(event, TurnComplete) and said:
+                break
+        return first_audio, said, heard, tools
+
+    async def run() -> None:
+        async with provider.connect(setup) as session:
+            first, said, _, tools = await turn(session, lambda: session.send_text(KICKOFF))
+            print(f"\nkickoff first_audio_ms={first:.0f} tools={tools} said={said!r}")
+            assert first is not None and said
+
+            async def speak() -> None:
+                for i in range(0, len(pcm), 3200):
+                    await session.send_audio(pcm[i : i + 3200])
+                    await asyncio.sleep(0.1)
+                for _ in range(20):
+                    await session.send_audio(b"\x00" * 3200)
+                    await asyncio.sleep(0.1)
+
+            t0 = time.perf_counter()
+            first, said, heard, tools = await turn(session, speak)
+            audio_seconds = len(pcm) / 32000
+            print(
+                f"answer reply_after_speech_ms={first - audio_seconds * 1000:.0f} "
+                f"heard={heard!r} said={said!r} tools={tools} "
+                f"total_s={time.perf_counter() - t0:.1f}"
+            )
+            assert "forty" in heard.lower() or "40" in heard
+
+    asyncio.run(asyncio.wait_for(run(), timeout=90))

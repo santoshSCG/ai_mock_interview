@@ -53,6 +53,7 @@ class InterviewPlan(BaseModel):
 
 
 SessionState = Literal["created", "in_progress", "completed", "abandoned"]
+InterviewMode = Literal["text", "live"]
 
 
 class InterviewSession(BaseModel):
@@ -74,6 +75,10 @@ class InterviewSession(BaseModel):
     main_question_count: int = 0
     current_topic_followups: int = 0
     llm_tokens_estimate: int = 0
+    # "text": REST orchestrator (Phase 1). "live": Gemini Live voice conversation (ADR 0002).
+    mode: InterviewMode | None = None
+    # Live mode only: times the guard flagged a spoken question and made the model retract it.
+    guard_interventions: int = 0
 
     model: str | None = None
     prompt_versions: dict[str, str] = Field(default_factory=dict)

@@ -5,7 +5,7 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
-from app.models.interview import InterviewType, SessionState, Stage, Turn
+from app.models.interview import InterviewMode, InterviewType, SessionState, Stage, Turn
 from app.models.profile import ProfileSummary
 
 
@@ -49,6 +49,7 @@ class InterviewView(BaseModel):
     max_main_questions: int
     started_at: datetime | None
     has_report: bool
+    mode: InterviewMode | None
 
 
 class Option(BaseModel):
@@ -60,3 +61,4 @@ class Option(BaseModel):
 class Meta(BaseModel):
     roles: list[Option]
     interview_types: list[Option]
+    voice_mode_enabled: bool

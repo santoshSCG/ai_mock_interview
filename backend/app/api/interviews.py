@@ -58,8 +58,12 @@ def _message(
 
 
 @router.get("/meta")
-def meta() -> Meta:
-    return Meta(roles=ROLES, interview_types=INTERVIEW_TYPES)
+def meta(request: Request) -> Meta:
+    return Meta(
+        roles=ROLES,
+        interview_types=INTERVIEW_TYPES,
+        voice_mode_enabled=request.app.state.live_runner is not None,
+    )
 
 
 @router.post("/interviews", status_code=status.HTTP_201_CREATED)
@@ -89,6 +93,7 @@ def get_interview(interview_id: str, service: Service) -> InterviewView:
         max_main_questions=service.orchestrator.limits.max_main_questions,
         started_at=session.started_at,
         has_report=session.report is not None,
+        mode=session.mode,
     )
 
 

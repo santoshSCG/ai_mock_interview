@@ -18,7 +18,7 @@ from concurrent.futures import TimeoutError as FutureTimeout
 from contextlib import contextmanager
 from datetime import datetime
 
-from app.models.interview import InterviewSession, InterviewType, Turn
+from app.models.interview import InterviewSession, InterviewType, Stage, Turn, utcnow
 from app.models.profile import CandidateProfile
 from app.models.report import FeedbackReport
 from app.providers.errors import ProviderError
@@ -74,6 +74,7 @@ class InterviewService:
         )
         self._jobs: dict[tuple[str, str], Future[None]] = {}
         self._jobs_guard = threading.Lock()
+        self._live_active: set[str] = set()
         # Weak values: a lock lives only while some request holds it.
         self._locks: weakref.WeakValueDictionary[str, _Lock] = weakref.WeakValueDictionary()
         self._locks_guard = threading.Lock()
@@ -198,14 +199,75 @@ class InterviewService:
     def start(self, session_id: str) -> tuple[InterviewSession, Turn]:
         self._wait("plan", session_id)
         with timed("start"), self._locked(session_id) as session:
+            if session.mode == "live":
+                raise ConflictError("This interview runs in voice mode.")
             turn = self._orchestrator.start(session)
+            session.mode = "text"
         return session, turn
 
     def answer(self, session_id: str, text: str, source: str) -> tuple[InterviewSession, Turn]:
         with timed("answer"), self._locked(session_id) as session:
+            if session.mode == "live":
+                raise ConflictError("This interview runs in voice mode.")
             turn = self._orchestrator.answer(session, text, source)
         self._after_turn(session)
         return session, turn
+
+    # live (voice) mode, driven by LiveInterviewRunner
+
+    def begin_live(
+        self, session_id: str, *, model: str, prompt_version: str
+    ) -> tuple[InterviewSession, bool]:
+        """Claim the session for one live connection. Returns (session, resumed)."""
+        self._wait("plan", session_id)
+        with self._jobs_guard:
+            if session_id in self._live_active:
+                raise ConflictError("This interview is already open in another window.")
+            self._live_active.add(session_id)
+        try:
+            with timed("live:begin"), self._locked(session_id) as session:
+                if session.state == "in_progress" and session.mode == "live":
+                    return session, True
+                if session.state != "created":
+                    raise ConflictError("This interview has already started or finished.")
+                if not session.target_role or not session.interview_type:
+                    raise ConflictError("Choose a target role and interview type first.")
+                if not session.plan:
+                    topics, tokens = self._orchestrator.make_plan(session)
+                    session.plan = topics
+                    session.llm_tokens_estimate += tokens
+                session.mode = "live"
+                session.state = "in_progress"
+                session.started_at = utcnow()
+                session.stage = Stage.INTRO
+                session.model = model
+                session.prompt_versions.update(
+                    {"interview_plan": "v1", "live_interviewer": prompt_version}
+                )
+            return session, False
+        except BaseException:
+            self.release_live(session_id)
+            raise
+
+    def release_live(self, session_id: str) -> None:
+        with self._jobs_guard:
+            self._live_active.discard(session_id)
+
+    def update_live[T](self, session_id: str, change: Callable[[InterviewSession], T]) -> T:
+        """Apply `change` to a live session under its lock and save it."""
+        with self._locked(session_id) as session:
+            if session.mode != "live" or session.state != "in_progress":
+                raise ConflictError("This interview is not in progress.")
+            return change(session)
+
+    def finish_live(self, session_id: str, *, early: bool) -> InterviewSession:
+        with self._locked(session_id) as session:
+            if session.state == "in_progress":
+                session.state = "completed"
+                session.ended_at = utcnow()
+                session.ended_early = early
+        self._after_turn(session)
+        return session
 
     def end(self, session_id: str) -> InterviewSession:
         with self._locked(session_id) as session:

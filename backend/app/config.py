@@ -17,6 +17,14 @@ class Settings(BaseSettings):
     stt_provider: Literal["gemini", "fake"] = "gemini"
     gemini_model: str = "gemini-3.8-flash"
     gemini_stt_model: str = "gemini-3.8-flash"
+    # Voice mode (ADR 0002). "none" hides voice mode; the text interview still works.
+    live_provider: Literal["gemini", "fake", "none"] = "gemini"
+    gemini_live_model: str = "gemini-3.8-live"
+    live_voice: str = "Kore"
+    # Silence that ends a candidate turn. Longer = fewer cut-offs, slower replies.
+    live_silence_ms: int = Field(default=700, ge=200, le=3000)
+    # Browser origins allowed to open the voice WebSocket (the frontend's URL).
+    allowed_origins: list[str] = ["http://localhost:3000", "http://127.0.0.1:3000"]
 
     data_dir: Path = Path("./data")
     retention_days: int = Field(default=30, ge=1)

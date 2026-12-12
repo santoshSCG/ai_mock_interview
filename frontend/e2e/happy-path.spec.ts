@@ -42,6 +42,33 @@ test("voice mode: live conversation with avatar, typed fallback, report", async 
   await expect(report).toContainText("five years of experience");
 });
 
+test("voice mode: reconnects on its own after the connection drops", async ({ page }) => {
+  // Proxy the live WebSocket and cut the first connection once the first question arrives.
+  let connections = 0;
+  await page.routeWebSocket(/\/api\/interviews\/.+\/live$/, (ws) => {
+    connections += 1;
+    const first = connections === 1;
+    const server = ws.connectToServer();
+    server.onMessage((message) => {
+      ws.send(message);
+      if (first && typeof message === "string" && message.includes('"turn_complete"')) {
+        void ws.close({ code: 1006 });
+        void server.close();
+      }
+    });
+    ws.onMessage((message) => server.send(message));
+  });
+
+  await uploadAndSetup(page, "voice");
+  await page.getByRole("button", { name: "Join interview" }).click();
+  const transcript = page.getByTestId("transcript");
+  await expect(transcript.locator("li").first()).toContainText("Question 1");
+  await expect.poll(() => connections, { timeout: 10_000 }).toBeGreaterThan(1);
+  await expect(page.getByRole("button", { name: "End interview" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Rejoin" })).toHaveCount(0);
+  await expect(transcript).toContainText("five years of experience", { timeout: 15_000 });
+});
+
 test("text mode: interview by voice clip and text, get report, delete data", async ({ page }) => {
   await uploadAndSetup(page, "text");
 

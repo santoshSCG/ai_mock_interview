@@ -37,7 +37,9 @@ MAX_RECONNECTS = 5
 
 
 class GeminiLive:
-    def __init__(self, api_key: str, model: str, voice: str, silence_ms: int) -> None:
+    def __init__(
+        self, api_key: str, model: str, voice: str, silence_ms: int, language: str = ""
+    ) -> None:
         # Live models are served on v1beta; the SDK default (v1) does not list them.
         self._client = genai.Client(
             api_key=api_key, http_options=types.HttpOptions(api_version="v1beta")
@@ -45,6 +47,7 @@ class GeminiLive:
         self._model = model
         self._voice = voice
         self._silence_ms = silence_ms
+        self._language = language
 
     @property
     def model_name(self) -> str:
@@ -84,7 +87,10 @@ class GeminiLive:
                     prebuilt_voice_config=types.PrebuiltVoiceConfig(voice_name=self._voice)
                 )
             ),
-            input_audio_transcription=types.AudioTranscriptionConfig(),
+            # A language hint stops short English answers being transcribed as another language.
+            input_audio_transcription=types.AudioTranscriptionConfig(
+                language_codes=[self._language] if self._language else None
+            ),
             output_audio_transcription=types.AudioTranscriptionConfig(),
             realtime_input_config=types.RealtimeInputConfig(
                 automatic_activity_detection=types.AutomaticActivityDetection(

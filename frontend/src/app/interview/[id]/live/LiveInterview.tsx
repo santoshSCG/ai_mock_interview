@@ -26,7 +26,7 @@ export function LiveInterview({ id }: { id: string }) {
       avatarState = "listening";
     else if (status === "live" && last?.speaker === "candidate") avatarState = "thinking";
     else if (status === "live") avatarState = "listening";
-  } else if (status === "connecting") {
+  } else if (status === "connecting" || status === "reconnecting") {
     avatarState = "thinking";
   }
 
@@ -82,6 +82,9 @@ export function LiveInterview({ id }: { id: string }) {
         </div>
       )}
       {status === "connecting" && <p className="text-sm text-slate-500">Connecting</p>}
+      {status === "reconnecting" && (
+        <p className="text-sm text-amber-700">Connection dropped. Reconnecting</p>
+      )}
 
       <ErrorBanner message={live.error} />
 

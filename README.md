@@ -15,7 +15,7 @@ Upload a CV, pick ML Engineer and "CV screening first round", and talk to an AI 
 cd backend
 cp .env.example .env        # put GEMINI_API_KEY here (a repo-root .env also works)
 uv sync
-uv run fastapi dev app/main.py
+uv run fastapi dev app/main.py --reload-dir app
 
 # Frontend (http://localhost:3000), in a second terminal
 cd frontend
@@ -26,6 +26,10 @@ npm run dev
 The frontend proxies `/api/*` to the backend (`BACKEND_URL`, default `http://127.0.0.1:8000`). Voice mode opens a WebSocket straight to the backend at `ws://<page host>:8000` (override with `NEXT_PUBLIC_BACKEND_WS_URL`); the backend only accepts it from `ALLOWED_ORIGINS` (default `http://localhost:3000` and `http://127.0.0.1:3000`).
 
 Voice mode: use Chrome, allow the microphone, and wear headphones so the interviewer does not hear itself.
+
+Keep `--reload-dir app`. Without it the dev server also watches `.venv`, and in a synced folder (iCloud Drive, Dropbox) the sync client touches those files constantly, so the server restarts and every voice call drops. If a call does drop, the page reconnects by itself (up to five tries) and the interviewer carries on from the stored transcript. For a demo, `uv run fastapi run app/main.py --host 127.0.0.1` runs without reload at all.
+
+The candidate's speech is transcribed with an English hint (`LIVE_LANGUAGE=en-GB`). Set it to empty to auto-detect.
 
 Demo mode without any API calls: set `LLM_PROVIDER=fake`, `STT_PROVIDER=fake` and `LIVE_PROVIDER=fake` in `backend/.env`.
 

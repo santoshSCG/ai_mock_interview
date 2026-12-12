@@ -190,7 +190,7 @@ mock_interview/
 - Every service gets unit tests with the LLM mocked; add one integration test per flow that hits the real LLM, marked `@pytest.mark.live` and skipped by default.
 - Secrets come from environment variables (`.env` locally, never committed). Provide `.env.example`.
 - Commands:
-  - Backend: `cd backend && uv run fastapi dev app/main.py`, tests `uv run pytest`
+  - Backend: `cd backend && uv run fastapi dev app/main.py --reload-dir app` (watch only app/; a reload drops live voice calls), tests `uv run pytest`
   - Frontend: `cd frontend && npm run dev`, tests `npm test`
 
 ## Out of scope for now

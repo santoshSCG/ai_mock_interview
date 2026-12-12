@@ -52,3 +52,13 @@ def test_config_enables_transcription_resumption_and_non_blocking_tools() -> Non
     declarations = config.tools[0].function_declarations or []  # type: ignore[union-attr]
     assert {d.name for d in declarations} == {"log_question", "end_interview"}
     assert all(d.behavior == types.Behavior.NON_BLOCKING for d in declarations)
+    assert config.input_audio_transcription.language_codes is None
+
+
+def test_config_sets_the_transcription_language_hint() -> None:
+    live = GeminiLive(
+        api_key="test", model="gemini-3.8-live", voice="Kore", silence_ms=700, language="en-GB"
+    )
+    config = live._config(LiveSetup(system_instruction="x", tools=TOOLS))
+    assert config.input_audio_transcription is not None
+    assert config.input_audio_transcription.language_codes == ["en-GB"]

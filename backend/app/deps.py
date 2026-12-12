@@ -56,6 +56,7 @@ def build_live(settings: Settings) -> LiveVoiceProvider | None:
         model=settings.gemini_live_model,
         voice=settings.live_voice,
         silence_ms=settings.live_silence_ms,
+        language=settings.live_language,
     )
 
 

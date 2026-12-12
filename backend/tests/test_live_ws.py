@@ -10,13 +10,19 @@ from starlette.websockets import WebSocketDisconnect
 from app.config import Settings
 from app.deps import build_live_runner, build_service
 from app.main import create_app
-from app.models.interview import InterviewSession, InterviewType, Stage, utcnow
+from app.models.interview import InterviewSession, InterviewType, Stage, Turn, utcnow
 from app.models.profile import CandidateProfile
 from app.providers.live.fake import SPOKEN_ANSWER, FakeLive
 from app.providers.llm.fake import FakeLLM
 from app.providers.stt.fake import FakeSTT
 from app.services.interviews import InterviewService
-from app.services.live_interview import sanitize_typed
+from app.services.live_interview import (
+    KICKOFF,
+    RESUME_ANSWERED,
+    RESUME_UNANSWERED,
+    resume_message,
+    sanitize_typed,
+)
 from app.services.live_policy import LivePolicy
 from app.services.orchestrator import Limits
 from tests.conftest import create_configured
@@ -83,7 +89,7 @@ def test_voice_interview_end_to_end(
     sources = [t.source for t in session.turns if t.speaker == "candidate"]
     assert sources == ["voice", "typed"]
     assert session.main_question_count == 3
-    assert session.prompt_versions["live_interviewer"] == "v1"
+    assert session.prompt_versions["live_interviewer"] == "v2"
     assert "[candidate typed] A typed answer about MLflow." in fake_live.sessions[0].received_text
     setup = fake_live.setups[0]
     assert "Machine Learning Engineer" in setup.system_instruction
@@ -143,9 +149,37 @@ def test_reconnect_resumes_with_transcript(
         assert ready["turns"][0]["speaker"] == "interviewer"
         spoken_turn(ws)
     assert "<transcript_so_far>" in fake_live.setups[1].system_instruction
-    assert (
-        fake_live.sessions[1].received_text[0].startswith("[control] The connection was restored")
+    resume = fake_live.sessions[1].received_text[0]
+    assert resume.startswith(RESUME_UNANSWERED)  # left before answering: re-ask, no re-intro
+    assert resume.endswith(ready["turns"][0]["text"])
+
+
+def _session_with(*turns: tuple[str, str | None]) -> InterviewSession:
+    session = InterviewSession(id="x", profile=CandidateProfile())
+    session.turns = [
+        Turn(
+            speaker="interviewer" if i % 2 == 0 else "candidate",
+            text=text,
+            stage=Stage.INTRO,
+            topic=topic,
+        )
+        for i, (text, topic) in enumerate(turns)
+    ]
+    return session
+
+
+def test_resume_message_never_restarts_the_intro() -> None:
+    assert resume_message(_session_with()) == KICKOFF
+    answered = _session_with(("Walk me through your CV?", "cv"), ("Sure, I built...", None))
+    assert resume_message(answered) == RESUME_ANSWERED
+    unanswered = _session_with(
+        ("Walk me through your CV?", "cv"),
+        ("Sure.", None),
+        ("Why this role?", "motivation"),
     )
+    message = resume_message(unanswered)
+    assert message.startswith(RESUME_UNANSWERED) and message.endswith("Why this role?")
+    assert "introduce yourself again" in message
 
 
 def test_rejects_other_origins_and_finished_interviews(client: TestClient, cv_pdf: bytes) -> None:

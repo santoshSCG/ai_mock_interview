@@ -12,10 +12,12 @@ import {
   type ServerEvent,
 } from "@/lib/liveProtocol";
 
-export type LiveStatus = "idle" | "connecting" | "live" | "ended" | "error";
+export type LiveStatus = "idle" | "connecting" | "live" | "reconnecting" | "ended" | "error";
 
 const SPEAKING_LEVEL = 0.02;
 const SPEAKING_HOLD_MS = 400;
+/** Delays before each automatic reconnect after an unexpected drop. */
+const RECONNECT_DELAYS_MS = [500, 1000, 2000, 4000, 8000];
 
 interface Audio {
   ws: WebSocket;
@@ -37,6 +39,11 @@ export function useLiveInterview(id: string) {
   const mutedRef = useRef(false);
   const endedRef = useRef(false);
   const lastVoiceRef = useRef(0);
+  const attemptRef = useRef(0);
+  const retryTimerRef = useRef<number | null>(null);
+  // Set by a server "error" event: the server refused us, so retrying will not help.
+  const refusedRef = useRef(false);
+  const openSocketRef = useRef<((player: PcmPlayer) => WebSocket) | null>(null);
 
   const teardownMic = useCallback(() => {
     const audio = audioRef.current;
@@ -49,6 +56,8 @@ export function useLiveInterview(id: string) {
     const audio = audioRef.current;
     if (!audio) return;
     audioRef.current = null;
+    if (retryTimerRef.current !== null) window.clearTimeout(retryTimerRef.current);
+    retryTimerRef.current = null;
     audio.ws.onclose = null;
     audio.ws.close();
     audio.stream.getTracks().forEach((t) => t.stop());
@@ -60,6 +69,8 @@ export function useLiveInterview(id: string) {
     (event: ServerEvent, player: PcmPlayer) => {
       switch (event.type) {
         case "ready":
+          attemptRef.current = 0;
+          setError(null);
           setStatus("live");
           setLines(event.turns.map((t) => ({ speaker: t.speaker, text: t.text, final: true })));
           setProgress({ count: event.main_question_count, max: event.max_main_questions });
@@ -79,6 +90,9 @@ export function useLiveInterview(id: string) {
           teardownMic();
           break;
         case "error":
+          // On a first connect the refusal is final. During a reconnect the old connection
+          // may still be closing on the server, so the retry loop keeps going (bounded).
+          if (attemptRef.current === 0) refusedRef.current = true;
           setError(event.message);
           setStatus("error");
           break;
@@ -89,11 +103,57 @@ export function useLiveInterview(id: string) {
     [teardownMic],
   );
 
+  // Opens the WebSocket. An unexpected close keeps the mic and speaker and reconnects with
+  // backoff; the server resumes from the stored transcript.
+  const openSocket = useCallback(
+    (player: PcmPlayer): WebSocket => {
+      refusedRef.current = false;
+      const ws = new WebSocket(liveUrl(id));
+      ws.binaryType = "arraybuffer";
+      ws.onmessage = (e: MessageEvent<ArrayBuffer | string>) => {
+        if (typeof e.data === "string") {
+          const event = parseServerEvent(e.data);
+          if (event) onEvent(event, player);
+        } else {
+          player.enqueue(e.data);
+        }
+      };
+      ws.onclose = () => {
+        if (endedRef.current) return;
+        const audio = audioRef.current;
+        const delay = RECONNECT_DELAYS_MS[attemptRef.current];
+        if (!audio || refusedRef.current || delay === undefined) {
+          teardown();
+          setStatus("error");
+          setError(
+            (prev) => prev ?? "The connection was lost. Rejoin to continue where you left off.",
+          );
+          return;
+        }
+        attemptRef.current += 1;
+        player.stop();
+        setStatus("reconnecting");
+        retryTimerRef.current = window.setTimeout(() => {
+          retryTimerRef.current = null;
+          const reopen = openSocketRef.current;
+          if (reopen && audioRef.current === audio) audio.ws = reopen(player);
+        }, delay);
+      };
+      return ws;
+    },
+    [id, onEvent, teardown],
+  );
+
+  useEffect(() => {
+    openSocketRef.current = openSocket;
+  }, [openSocket]);
+
   const join = useCallback(async () => {
     if (audioRef.current) return;
     setError(null);
     setStatus("connecting");
     endedRef.current = false;
+    attemptRef.current = 0;
     let stream: MediaStream;
     try {
       stream = await navigator.mediaDevices.getUserMedia({
@@ -122,30 +182,15 @@ export function useLiveInterview(id: string) {
       return;
     }
 
-    const ws = new WebSocket(liveUrl(id));
-    ws.binaryType = "arraybuffer";
-    audioRef.current = { ws, player, capture, stream };
+    audioRef.current = { ws: openSocket(player), player, capture, stream };
 
     node.port.onmessage = (e: MessageEvent<{ pcm: ArrayBuffer; level: number }>) => {
       if (mutedRef.current) return;
       if (e.data.level > SPEAKING_LEVEL) lastVoiceRef.current = performance.now();
-      if (ws.readyState === WebSocket.OPEN) ws.send(e.data.pcm);
+      const ws = audioRef.current?.ws;
+      if (ws?.readyState === WebSocket.OPEN) ws.send(e.data.pcm);
     };
-    ws.onmessage = (e: MessageEvent<ArrayBuffer | string>) => {
-      if (typeof e.data === "string") {
-        const event = parseServerEvent(e.data);
-        if (event) onEvent(event, player);
-      } else {
-        player.enqueue(e.data);
-      }
-    };
-    ws.onclose = () => {
-      if (endedRef.current) return;
-      teardown();
-      setStatus("error");
-      setError((prev) => prev ?? "The connection was lost. Rejoin to continue where you left off.");
-    };
-  }, [id, onEvent, teardown]);
+  }, [openSocket]);
 
   // Poll speaking state for the avatar (cheap; drives a CSS state, not every frame).
   useEffect(() => {

@@ -41,7 +41,7 @@ from app.services.guard import protected_terms_in
 from app.services.interviews import InterviewService
 from app.services.live_policy import LivePolicy
 
-PROMPT = ("live_interviewer", "v1")
+PROMPT = ("live_interviewer", "v2")
 HARD_STOP_AFTER_LIMIT = timedelta(minutes=2)
 TIMER_INTERVAL_SECONDS = 2.0
 logger = logging.getLogger(__name__)
@@ -77,10 +77,33 @@ TOOLS = [
 ]
 
 KICKOFF = "[control] Start the interview now: greet the candidate and ask the first question."
-RESUME = (
-    "[control] The connection was restored after an interruption. Apologise briefly and "
-    "continue from where the transcript ends. If the last question was not answered, ask it again."
+RESUME_ANSWERED = (
+    "[control] The connection dropped and is now restored. Do not greet the candidate or "
+    'introduce yourself again. Say one short sentence such as "Sorry, we got cut off there." '
+    "and continue with your next question."
 )
+RESUME_UNANSWERED = (
+    "[control] The connection dropped and is now restored. Do not greet the candidate or "
+    'introduce yourself again. Say one short sentence such as "Sorry, we got cut off there." '
+    "and repeat your last question in a few words. Do not call log_question for the repeat. "
+    "Your last question was: "
+)
+_RESUME_QUOTE_CHARS = 400
+
+
+def resume_message(session: InterviewSession) -> str:
+    """The control message for a rejoin: continue, never restart the intro."""
+    if not session.turns:
+        return KICKOFF
+    if session.turns[-1].speaker == "candidate":
+        return RESUME_ANSWERED
+    question = next(
+        (t.text for t in reversed(session.turns) if t.speaker == "interviewer" and t.topic),
+        session.turns[-1].text,
+    )
+    return RESUME_UNANSWERED + question[-_RESUME_QUOTE_CHARS:]
+
+
 CLOSE = (
     "[control] The interview must close now. If the candidate is still speaking, let them "
     "finish. Then thank them, say written feedback is being prepared, ask no further "
@@ -212,7 +235,7 @@ class LiveInterviewRunner:
                     "timing step=live:connect ms=%d", (time.perf_counter() - started) * 1000
                 )
                 state.first_audio_pending_since = time.perf_counter()
-                await live.send_text(RESUME if resumed else KICKOFF)
+                await live.send_text(resume_message(session) if resumed else KICKOFF)
                 await self._pump(session.id, live, client, state)
         except ProviderError as exc:
             logger.warning("Live session failed: id=%s %s", session.id, exc)

@@ -4,7 +4,7 @@
 
 A web app where a candidate uploads their CV and takes a mock interview with an AI interviewer. The long-term goal is a realistic, human-like avatar on screen that speaks with lip sync and runs role-specific interviews (first target: ML Engineer).
 
-**Current scope (Phase 2): the Phase 1 screening interview, now with a spoken interviewer shown as a simple avatar (no lip sync), voice answers by push-to-talk, and lower perceived latency.** Do not build lip sync, role-specific technical rounds, coding exercises or system design rounds yet. Keep the architecture ready for them. See `docs/adr/0001-mvp-voice-input-rest-gemini.md` and `docs/adr/0002-spoken-interviewer-streamed-rest.md`.
+**Current scope (Phase 2): the Phase 1 screening interview as a live voice conversation on the Gemini Live API, with a simple avatar (no lip sync) and low latency.** The Phase 1 text interview stays as a fallback mode. Do not build lip sync, role-specific technical rounds, coding exercises or system design rounds yet. Keep the architecture ready for them. See `docs/adr/0001-mvp-voice-input-rest-gemini.md` and `docs/adr/0002-live-voice-interviewer-gemini-live.md`.
 
 ## MVP user journey
 
@@ -13,7 +13,9 @@ A web app where a candidate uploads their CV and takes a mock interview with an 
 3. Backend parses the CV into a structured profile (see `CandidateProfile` below).
 4. User picks the target role (MVP: "ML Engineer" only; more roles later) and optionally pastes a job description.
 5. User picks the interview type. MVP: only "CV screening first round" is enabled; future types show as "coming soon".
-6. User presses **Start**. The **screening interview** runs: 6 to 10 main questions, about 15 minutes. An avatar shows the interviewer's state (idle, listening, thinking, speaking). The interviewer speaks each question (TTS) and the text appears in the chat; a mute switch turns speech off. The candidate answers by push-to-talk voice (click mic, speak, click stop); the clip is transcribed and sent automatically, or shown for editing first if "review before sending" is on. Pressing the mic while the interviewer speaks stops the speech (barge-in). Typing is a fallback.
+6. User picks the mode (default "Voice conversation"; fallback "Text chat") and presses **Start**. The **screening interview** runs: 6 to 10 main questions, about 15 minutes.
+   - Voice conversation: the user presses **Join** (mic consent, headphones recommended). An avatar shows the interviewer's state (idle, listening, thinking, speaking). The interviewer speaks; the candidate answers hands-free and can interrupt (barge-in). Both sides appear as a live transcript. Mic mute and a typed fallback are always available.
+   - Text chat (Phase 1 behaviour): the interviewer asks in text; the candidate answers by push-to-talk voice (transcribed, editable) or typing.
 7. After the interview, the user gets a feedback report: per-question notes with transcript evidence, strengths, gaps against the role, CV observations, and an overall screening outcome (Proceed / Borderline / Not yet). The report page offers "Delete my data".
 
 ## What a "first-level screening" means here
@@ -43,15 +45,16 @@ Build in layers so the avatar can be added without rewriting the interview logic
 
 ```
 [Browser UI]
-   |  REST (upload, session, turns, audio clips, report)
-   |  Interviewer speech streamed over HTTP as raw PCM (ADR 0002)
-   |  WebSocket / Gemini Live only when hands-free streaming STT lands (backlog)
+   |  REST (upload, setup, text-mode turns, report, delete)
+   |  WebSocket /api/interviews/{id}/live: mic PCM up, interviewer PCM + transcripts down (ADR 0002)
 [API backend]
    |-- CV parsing service        -> CandidateProfile (JSON)
-   |-- Interview orchestrator    -> state machine + LLM interviewer agent
+   |-- Interview orchestrator    -> state machine + LLM interviewer agent (text mode)
+   |-- Live interview bridge     -> browser WS <-> Live provider; limits, guard, transcript
    |-- Evaluation service        -> FeedbackReport (JSON)
-   |-- STT adapter               -> clip transcription (batch, not streaming)
-   |-- TTS adapter               -> interviewer speech, sentence-pipelined PCM stream
+   |-- Live voice adapter        -> Gemini Live (speech to speech, VAD, transcription)
+   |-- STT adapter               -> clip transcription (text mode)
+   |-- TTS adapter               -> interface only (Live API speaks in Phase 2)
    |-- Avatar adapter (phase 3)  -> lip-synced video stream (Phase 2 avatar is browser-only)
 [Storage]  session store, uploaded CVs, transcripts, reports
 ```
@@ -59,7 +62,7 @@ Build in layers so the avatar can be added without rewriting the interview logic
 ### Phases (build in this order, each one working end to end)
 
 - **Phase 1 (done): screening interview, text out, voice in.** CV upload, parsing, chat-style screening interview, push-to-talk voice answers (batch STT per clip, editable transcript, typed fallback), feedback report.
-- **Phase 2 (current): spoken interviewer with a simple avatar.** Gemini TTS for interviewer turns streamed sentence by sentence, browser avatar with idle/listening/thinking/speaking states (no lip sync), push-to-talk answers with auto-send, barge-in by pressing the mic, plan and report prepared in the background to cut waiting. Streaming STT, hands-free turn-taking and silence detection move to the backlog (Gemini Live API spike).
+- **Phase 2 (current): live voice interview with a simple avatar.** Gemini Live API over a backend WebSocket bridge: hands-free turn-taking with VAD, barge-in, transcripts of both sides, browser avatar with idle/listening/thinking/speaking states (no lip sync), limits enforced via a silent `log_question` tool, plan and report prepared in the background.
 - **Phase 3: lip-synced avatar.** Replace the simple avatar with a lip-synced talking avatar driven by the interviewer's TTS audio.
 - **Phase 4: role-specific rounds.** ML Engineer technical screen, ML system design, and so on, as pluggable interview "templates".
 
@@ -69,8 +72,9 @@ The LLM, STT, TTS and avatar are all behind interfaces. Business logic never imp
 
 ```python
 class LLMProvider(Protocol): ...        # chat completion + structured output
-class SpeechToText(Protocol): ...       # clip transcription (Phase 1), streaming (Phase 2)
-class TextToSpeech(Protocol): ...       # text -> streamed PCM chunks (+ visemes later)
+class SpeechToText(Protocol): ...       # clip transcription (text mode)
+class TextToSpeech(Protocol): ...       # streaming audio (+ visemes if available); unused in Phase 2
+class LiveVoiceProvider(Protocol): ...  # realtime speech-to-speech session (audio, transcripts, tools)
 class AvatarRenderer(Protocol): ...     # audio in -> lip-synced video/animation out
 ```
 
@@ -78,12 +82,12 @@ Avatar vendor options and evaluation criteria for Phase 3 are in `docs/phase3-av
 
 ## Tech stack (defaults, change only with a reason)
 
-- **Frontend:** Next.js (App Router) + TypeScript + Tailwind. REST client; browser `MediaRecorder` for push-to-talk audio; Web Audio API for interviewer speech.
+- **Frontend:** Next.js (App Router) + TypeScript + Tailwind. REST client; browser `MediaRecorder` for push-to-talk audio (text mode); Web Audio API (AudioWorklet capture at 16 kHz, PCM playback at 24 kHz) and a WebSocket straight to the backend for voice mode.
 - **Backend:** Python 3.12 + FastAPI (`fastapi[standard]`) + Pydantic v2. `uv` for dependencies.
 - **LLM:** Gemini via the Gemini API with an API key (`GEMINI_API_KEY`) as the default provider (structured output for parsing and scoring). Vertex AI and Anthropic/OpenAI adapters stay possible behind `LLMProvider`.
 - **STT:** Gemini API audio transcription behind `SpeechToText`. Raw audio is not stored.
-- **TTS:** Gemini API TTS (`gemini-3.8-flash-tts`) behind `TextToSpeech`, 24 kHz 16-bit mono PCM. Interviewer audio is not stored; it is synthesised on request. Frontend plays it with the Web Audio API.
-- **Latency budget:** target under 3 s from the candidate's answer being sent to the interviewer's first audio. Log each step's duration (no content) at INFO.
+- **Live voice:** Gemini Live API (`gemini-3.8-live`) behind `LiveVoiceProvider`, with session resumption and context window compression for 15-minute interviews. Neither side's audio is stored.
+- **Latency budget:** voice mode, under 1.5 s from the candidate finishing to the interviewer's first audio; Start under 3 s. Log each step's duration (no content) at INFO.
 - All LLM outputs that drive logic use structured output validated against Pydantic models: one retry on validation failure, then a clear error.
 - Record prompt version and model name on every session and report.
 - Cost guard: a configurable max number of turns and LLM tokens per interview.
@@ -141,7 +145,8 @@ Dimensions, each scored 1 to 5 with anchors defined in `backend/app/prompts/eval
 
 - Before the first question, generate an **interview plan** (ordered topics with the CV evidence for each) from the profile, role and JD. Store it on the session. It is prepared in the background when setup is saved; Start reuses it, or generates it if it is not ready.
 - Run the interview as an explicit state machine: `intro -> cv_walkthrough -> probe_claims -> motivation_fit -> logistics -> candidate_questions -> close`.
-- Each turn: the LLM gets the plan, the current state, the transcript so far, and returns structured output: `{next_utterance, topic, is_followup, advance_state}`.
+- Text mode, each turn: the LLM gets the plan, the current state, the transcript so far, and returns structured output: `{next_utterance, topic, is_followup, advance_state}`.
+- Voice mode: the Live model gets the plan and rules in its system instruction and calls `log_question(stage, topic, is_followup)` for each question. The bridge enforces the same limits in code, tells the model to close at the limit, ends the session if it does not, and runs the protected-characteristics guard on each finished interviewer turn (after speech; see ADR 0002).
 - Prompts live in `backend/app/prompts/` as versioned files, not inline strings.
 - Evaluation runs after the interview on the full transcript, as a separate LLM call with its own rubric prompt. It starts in the background as soon as the interview completes.
 
@@ -155,7 +160,7 @@ mock_interview/
     app/
       api/             # FastAPI routers
       services/        # cv_parser, orchestrator, evaluator
-      providers/       # llm/, stt/, tts/, avatar/ adapters
+      providers/       # llm/, stt/, tts/, live/, avatar/ adapters
       prompts/         # versioned prompt files
       models/          # Pydantic models
       storage/         # repository interfaces + sqlite impl
@@ -178,7 +183,7 @@ mock_interview/
 
 - Work phase by phase. Do not start Phase 3 code until Phase 2 runs end to end with tests.
 - Phase 1 is done when: a candidate can upload a synthetic CV, pick ML Engineer and CV screening, answer by voice and by typing, finish, get a report with evidence, and delete their data; unit tests, lint, mypy and one Playwright happy path pass.
-- Phase 2 is done when, in addition: the interviewer's turns are spoken with the avatar showing its state, speech can be muted, the mic interrupts speech, voice answers auto-send (or review if chosen), a TTS failure falls back to text, and the Playwright happy path covers speech with the fake TTS.
+- Phase 2 is done when, in addition: a voice-mode interview runs hands-free with the avatar showing its state, the candidate can interrupt, typed fallback and mic mute work, limits close the interview, the transcript is stored and evaluated, the Live connection survives a reconnect, and the Playwright happy path covers voice mode with the fake Live provider.
 - Later-phase ideas go in `docs/backlog.md`, not in code.
 - Before a significant design choice (new provider, storage change, avatar vendor), write a short ADR in `docs/adr/`.
 - Keep vendor SDK calls inside `providers/`. If you find one elsewhere, move it.

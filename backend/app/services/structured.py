@@ -20,6 +20,7 @@ def generate_validated[T: BaseModel](
     schema: type[T],
     validate: Callable[[T], list[str]] | None = None,
     purpose: str,
+    fast: bool = False,
 ) -> T:
     """Call the LLM; on schema or semantic validation failure retry once with the errors.
 
@@ -29,7 +30,7 @@ def generate_validated[T: BaseModel](
     prompt = user
     for attempt in (1, 2):
         try:
-            result = llm.generate_structured(system=system, user=prompt, schema=schema)
+            result = llm.generate_structured(system=system, user=prompt, schema=schema, fast=fast)
         except StructuredOutputError as exc:
             problems = [f"Response did not match the schema: {exc}"]
         except ProviderError as exc:

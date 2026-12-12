@@ -23,12 +23,17 @@ class GeminiLLM:
     def model_name(self) -> str:
         return self._model
 
-    def generate_structured(self, *, system: str, user: str, schema: type[T]) -> T:
+    def generate_structured(
+        self, *, system: str, user: str, schema: type[T], fast: bool = False
+    ) -> T:
         config = types.GenerateContentConfig(
             system_instruction=system,
             response_mime_type="application/json",
             response_json_schema=schema.model_json_schema(),
             temperature=0.4,
+            thinking_config=types.ThinkingConfig(thinking_level=types.ThinkingLevel.LOW)
+            if fast
+            else None,
         )
         try:
             response = self._client.models.generate_content(

@@ -25,7 +25,7 @@ from app.services.schemas import InterviewerTurn
 from app.services.structured import generate_validated
 
 PLAN_PROMPT = ("interview_plan", "v1")
-INTERVIEWER_PROMPT = ("interviewer", "v1")
+INTERVIEWER_PROMPT = ("interviewer", "v2")
 logger = logging.getLogger(__name__)
 
 
@@ -131,6 +131,7 @@ class Orchestrator:
             schema=InterviewerTurn,
             validate=_validate_utterance,
             purpose="Interviewer turn",
+            fast=True,
         )
         closing = session.stage is Stage.CLOSE
         is_followup = result.is_followup and not closing and bool(session.turns)

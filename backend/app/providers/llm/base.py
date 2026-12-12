@@ -11,8 +11,12 @@ class LLMProvider(Protocol):
     @property
     def model_name(self) -> str: ...
 
-    def generate_structured(self, *, system: str, user: str, schema: type[T]) -> T:
+    def generate_structured(
+        self, *, system: str, user: str, schema: type[T], fast: bool = False
+    ) -> T:
         """Return a validated instance of `schema`.
+
+        `fast` asks for low-latency generation (less reasoning) for interactive turns.
 
         Raises StructuredOutputError if the response does not validate,
         ProviderError for any other failure.

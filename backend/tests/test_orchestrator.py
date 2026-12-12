@@ -65,7 +65,7 @@ def test_full_happy_path_reaches_close() -> None:
     assert session.state == "completed"
     assert session.turns[-1].stage is Stage.CLOSE
     assert session.main_question_count >= 6
-    assert session.prompt_versions["interviewer"] == "v1"
+    assert session.prompt_versions["interviewer"] == "v2"
     assert session.model == "fake-llm"
 
 

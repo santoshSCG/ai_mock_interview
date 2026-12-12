@@ -35,7 +35,9 @@ class FakeLLM:
     def model_name(self) -> str:
         return "fake-llm"
 
-    def generate_structured(self, *, system: str, user: str, schema: type[T]) -> T:
+    def generate_structured(
+        self, *, system: str, user: str, schema: type[T], fast: bool = False
+    ) -> T:
         self.calls.append((schema, system, user))
         handler = self._handlers.get(schema)
         if handler is None:

@@ -27,6 +27,7 @@ export interface Option {
 export interface Meta {
   roles: Option[];
   interview_types: Option[];
+  voice_mode_enabled: boolean;
 }
 
 export interface Turn {
@@ -51,6 +52,7 @@ export interface InterviewView {
   max_main_questions: number;
   started_at: string | null;
   has_report: boolean;
+  mode: "text" | "live" | null;
 }
 
 export interface InterviewerMessage {

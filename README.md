@@ -1,6 +1,6 @@
 # AI mock interview
 
-Phase 1 MVP: upload a CV, pick ML Engineer and "CV screening first round", answer an AI interviewer by voice (push-to-talk) or typing, and get a feedback report with evidence from your answers. See `CLAUDE.md` for the spec and `docs/adr/` for decisions.
+Upload a CV, pick ML Engineer and "CV screening first round", and talk to an AI interviewer: a live voice conversation on the Gemini Live API with a simple avatar (Phase 2), or a text chat with push-to-talk answers (Phase 1 fallback). You get a feedback report with evidence from your answers. See `CLAUDE.md` for the spec and `docs/adr/` for decisions.
 
 ## Prerequisites
 
@@ -23,9 +23,17 @@ npm install
 npm run dev
 ```
 
-The frontend proxies `/api/*` to the backend (`BACKEND_URL`, default `http://127.0.0.1:8000`).
+The frontend proxies `/api/*` to the backend (`BACKEND_URL`, default `http://127.0.0.1:8000`). Voice mode opens a WebSocket straight to the backend at `ws://<page host>:8000` (override with `NEXT_PUBLIC_BACKEND_WS_URL`); the backend only accepts it from `ALLOWED_ORIGINS` (default `http://localhost:3000` and `http://127.0.0.1:3000`).
 
-Demo mode without any API calls: set `LLM_PROVIDER=fake` and `STT_PROVIDER=fake` in `backend/.env`.
+Voice mode: use Chrome, allow the microphone, and wear headphones so the interviewer does not hear itself.
+
+Demo mode without any API calls: set `LLM_PROVIDER=fake`, `STT_PROVIDER=fake` and `LIVE_PROVIDER=fake` in `backend/.env`.
+
+Check the real Gemini Live connection and its latency (prints timings):
+
+```bash
+cd backend && RUN_LIVE=1 uv run pytest -m live -k live_api -s
+```
 
 ## Test and lint
 
@@ -43,4 +51,4 @@ npm run test:e2e                 # Playwright: starts backend (fake LLM) and fro
 
 ## Privacy
 
-Synthetic CVs only in fixtures. The raw CV file and audio are never stored; only the parsed profile, transcript and report, which are deleted after `RETENTION_DAYS` (default 30) or on "Delete my data".
+Synthetic CVs only in fixtures. The raw CV file and audio (yours and the interviewer's) are never stored; only the parsed profile, transcript and report, which are deleted after `RETENTION_DAYS` (default 30) or on "Delete my data".

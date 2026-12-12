@@ -1,19 +1,49 @@
 import path from "node:path";
 
-import { expect, test } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
 
 const CV = path.resolve(__dirname, "../../backend/tests/fixtures/cvs/alex_example_ml_engineer.pdf");
 
-test("upload CV, interview by voice and text, get report, delete data", async ({ page }) => {
+async function uploadAndSetup(page: Page, mode: "voice" | "text") {
   await page.goto("/");
   await expect(page.getByText("Your interviewer is an AI")).toBeVisible();
   await page.getByRole("link", { name: "Start a mock interview" }).click();
-
   await page.getByTestId("cv-input").setInputFiles(CV);
   await expect(page.getByTestId("profile-summary")).toContainText("Machine Learning Engineer");
-  await expect(page.getByLabel("Target role")).toHaveValue("ml_engineer");
-  await expect(page.getByLabel("Interview type")).toHaveValue("cv_screening");
+  await expect(page.getByLabel("Interview mode")).toHaveValue("voice");
+  await page.getByLabel("Interview mode").selectOption(mode);
   await page.getByRole("button", { name: "Start" }).click();
+}
+
+test("voice mode: live conversation with avatar, typed fallback, report", async ({ page }) => {
+  await uploadAndSetup(page, "voice");
+  await expect(page.getByTestId("avatar")).toBeVisible();
+  await page.getByRole("button", { name: "Join interview" }).click();
+
+  const transcript = page.getByTestId("transcript");
+  await expect(transcript.locator("li").first()).toContainText("Question 1");
+
+  // The fake microphone streams a tone; the fake Live provider hears it as an answer.
+  await expect(transcript).toContainText("five years of experience", { timeout: 15_000 });
+  await page.getByRole("button", { name: "Mute microphone" }).click();
+  await expect(page.getByRole("button", { name: "Unmute microphone" })).toBeVisible();
+
+  const count = await transcript.locator("li").count();
+  await page.getByLabel("Type an answer").fill("A typed answer about MLflow pipelines.");
+  await page.getByRole("button", { name: "Send" }).click();
+  await expect(transcript).toContainText("A typed answer about MLflow pipelines.");
+  await expect(transcript.locator("li")).toHaveCount(count + 2);
+
+  await page.getByRole("button", { name: "End interview" }).click();
+  await page.getByRole("button", { name: "Confirm: end now" }).click();
+  await page.getByRole("link", { name: "See my feedback" }).click();
+  const report = page.getByTestId("report");
+  await expect(report).toContainText("Your screening feedback");
+  await expect(report).toContainText("five years of experience");
+});
+
+test("text mode: interview by voice clip and text, get report, delete data", async ({ page }) => {
+  await uploadAndSetup(page, "text");
 
   const transcript = page.getByTestId("transcript");
   await expect(transcript.locator("li").first()).toContainText("Question 1");

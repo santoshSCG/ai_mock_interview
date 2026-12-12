@@ -16,6 +16,9 @@ export function SetupForm() {
   const [role, setRole] = useState("ml_engineer");
   const [interviewType, setInterviewType] = useState("cv_screening");
   const [jobDescription, setJobDescription] = useState("");
+  const [mode, setMode] = useState<"voice" | "text">("voice");
+  const voiceAvailable = meta?.voice_mode_enabled ?? true;
+  const effectiveMode = voiceAvailable ? mode : "text";
   const [busy, setBusy] = useState<"upload" | "start" | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -54,7 +57,9 @@ export function SetupForm() {
         interview_type: interviewType,
         job_description: jobDescription.trim() || null,
       });
-      router.push(`/interview/${interviewId}`);
+      router.push(
+        effectiveMode === "voice" ? `/interview/${interviewId}/live` : `/interview/${interviewId}`,
+      );
     } catch (err) {
       setError(errorText(err));
       setBusy(null);
@@ -153,6 +158,17 @@ export function SetupForm() {
               {t.label}
             </option>
           ))}
+        </select>
+        <select
+          value={effectiveMode}
+          onChange={(e) => setMode(e.target.value as "voice" | "text")}
+          className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2"
+          aria-label="Interview mode"
+        >
+          <option value="voice" disabled={!voiceAvailable}>
+            Voice conversation (speak with the AI interviewer)
+          </option>
+          <option value="text">Text chat (read questions, answer by voice clip or typing)</option>
         </select>
       </section>
 

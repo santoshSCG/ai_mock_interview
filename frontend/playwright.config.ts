@@ -1,6 +1,7 @@
 import { defineConfig, devices } from "@playwright/test";
 
-// Runs the real backend with the fake LLM and STT (no API calls) and the built frontend.
+// Runs the real backend with the fake LLM, STT and Live providers (no API calls) and the
+// built frontend.
 const BACKEND_PORT = 8010;
 const FRONTEND_PORT = 3010;
 
@@ -24,6 +25,8 @@ export default defineConfig({
       env: {
         LLM_PROVIDER: "fake",
         STT_PROVIDER: "fake",
+        LIVE_PROVIDER: "fake",
+        ALLOWED_ORIGINS: `["http://127.0.0.1:${FRONTEND_PORT}"]`,
         DATA_DIR: "./data/e2e",
       },
       reuseExistingServer: false,
@@ -31,7 +34,10 @@ export default defineConfig({
     {
       command: `npm run build && npx next start -p ${FRONTEND_PORT}`,
       url: `http://127.0.0.1:${FRONTEND_PORT}`,
-      env: { BACKEND_URL: `http://127.0.0.1:${BACKEND_PORT}` },
+      env: {
+        BACKEND_URL: `http://127.0.0.1:${BACKEND_PORT}`,
+        NEXT_PUBLIC_BACKEND_WS_URL: `ws://127.0.0.1:${BACKEND_PORT}`,
+      },
       timeout: 180_000,
       reuseExistingServer: false,
     },
